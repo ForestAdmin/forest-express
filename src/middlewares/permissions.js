@@ -68,16 +68,19 @@ class PermissionMiddlewareCreator {
         }
 
         const attributes = new QueryDeserializer(request.body?.data?.attributes ?? {}).perform();
-        // Strict, as `RecordsGetter#getIdsFromRequest`: whatever it does not read as a select-all
-        // resolves to the raw ids, so those are the ids counted here.
-        if (attributes.allRecords === true) {
-          return next();
-        }
+        const outOfScope = () => response.status(400)
+          .send({ error: 'Smart Action: target records are out of scope' });
 
-        const ids = attributes.ids ?? [];
-        if (!ids.length) {
-          return next();
-        }
+        // A select-all resolves its records under the scope (`RecordsGetter#getIdsFromRequest`),
+        // but ids sent beside it still reach the handler raw, so they are counted all the same.
+        const { ids } = attributes;
+        if (ids === undefined) return next();
+        if (!Array.isArray(ids)) return outOfScope();
+        if (!ids.length) return next();
+
+        const isWellFormed = (id) => primaryKeys.length === 1
+          || (typeof id === 'string' && id.split('|').length === primaryKeys.length);
+        if (!ids.every(isWellFormed)) return outOfScope();
 
         const filters = JSON.stringify(primaryKeys.length === 1
           ? { field: primaryKeys[0], operator: 'in', value: ids }
@@ -102,8 +105,9 @@ class PermissionMiddlewareCreator {
           return next();
         }
 
-        return response.status(400).send({ error: 'Smart Action: target records are out of scope' });
-      } catch {
+        return outOfScope();
+      } catch (error) {
+        this.logger?.error('Smart Action: failed to evaluate permissions', error);
         return response.status(500).send({ error: 'Smart Action: failed to evaluate permissions' });
       }
     };

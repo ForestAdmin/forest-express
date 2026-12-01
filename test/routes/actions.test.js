@@ -264,12 +264,14 @@ describe('routes > actions', () => {
     });
   });
   describe('before running a hook', () => {
-    async function runRoute({ canRequest, count = 1, attributes = { ids: ['1'] } }) {
+    async function runRoute({
+      canRequest, count = 1, attributes = { ids: ['1'] }, hooks = { load: jest.fn() },
+    }) {
       const schemas = {
         users: {
           name: 'users',
           primaryKeys: ['id'],
-          actions: [{ name: 'send invoice', hooks: { load: jest.fn() }, fields: [] }],
+          actions: [{ name: 'send invoice', hooks, fields: [] }],
         },
       };
       Schemas.schemas = schemas;
@@ -316,7 +318,7 @@ describe('routes > actions', () => {
       await runFrom(0);
 
       return {
-        smartActionHookGetResponse, response, send, ensureAuthenticated, request,
+        smartActionHookGetResponse, response, send, ensureAuthenticated, request, schemas,
       };
     }
 
@@ -324,15 +326,44 @@ describe('routes > actions', () => {
       const canRequest = jest.fn().mockResolvedValue();
 
       const {
-        smartActionHookGetResponse, response, ensureAuthenticated, request,
+        smartActionHookGetResponse, response, ensureAuthenticated, request, schemas,
       } = await runRoute({ canRequest });
 
-      expect(ensureAuthenticated).toHaveBeenCalledTimes(1);
+      expect(ensureAuthenticated).toHaveBeenCalledOnceWith(request, response, expect.any(Function));
       expect(canRequest).toHaveBeenCalledOnceWith({
         user: request.user, customActionName: 'send invoice', collectionName: 'users',
       });
-      expect(smartActionHookGetResponse).toHaveBeenCalledTimes(1);
+      const [action] = schemas.users.actions;
+      expect(smartActionHookGetResponse)
+        .toHaveBeenCalledOnceWith(action, action.hooks.load, [], request);
       expect(response.status).toHaveBeenCalledWith(200);
+    });
+
+    it('guards the change hook route the same way', async () => {
+      const canRequest = jest.fn().mockRejectedValue(new CustomActionTriggerForbiddenError());
+
+      const { smartActionHookGetResponse, response } = await runRoute({
+        canRequest,
+        hooks: { change: { onChange: jest.fn() } },
+        attributes: { ids: ['1'], fields: [] },
+      });
+
+      expect(smartActionHookGetResponse).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(403);
+    });
+
+    it('answers 400 on the change hook route when a selected record is outside the user scope', async () => {
+      const canRequest = jest.fn().mockResolvedValue();
+
+      const { smartActionHookGetResponse, response } = await runRoute({
+        canRequest,
+        count: 1,
+        hooks: { change: { onChange: jest.fn() } },
+        attributes: { ids: ['1', '2'], fields: [] },
+      });
+
+      expect(smartActionHookGetResponse).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
     it('answers 403 without running the hook when the user role may not trigger the action', async () => {
