@@ -13,6 +13,51 @@ const {
   assertCanTriggerOrApproveCustomAction,
 } = require('./custom-action-request');
 
+const PACKED_NULL = 'null';
+const INTEGER_PATTERN = /^-?\d+$/;
+const DEFAULT_TIMEZONE = 'UTC';
+
+function timezoneOf(request) {
+  return request.query?.timezone ?? DEFAULT_TIMEZONE;
+}
+
+// A numeric key part must read as the same integer whichever way the datasource parses it.
+function isReadableKeyPart(value, type) {
+  return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
+}
+
+// The filter matching packed ids on the collection's keys, or null when one cannot be matched.
+function buildIdsFilter(primaryKeys, ids, fields = []) {
+  const typeOf = (key) => fields.find((field) => field.field === key)?.type;
+
+  if (primaryKeys.length === 1) {
+    const [key] = primaryKeys;
+    const isScalar = (id) => typeof id === 'string' || Number.isFinite(id);
+    if (!ids.every((id) => isScalar(id) && isReadableKeyPart(id, typeOf(key)))) return null;
+
+    return JSON.stringify({ field: key, operator: 'in', value: ids });
+  }
+
+  // Composite ids pack a NULL part as the string 'null', which the datasources unpack to null.
+  const unpack = (id) => (typeof id === 'string' ? id.split('|') : [])
+    .map((part) => (part === PACKED_NULL ? null : part));
+  const isWellFormed = (parts) => parts.length === primaryKeys.length
+    && parts.every((part, index) => isReadableKeyPart(part, typeOf(primaryKeys[index])));
+
+  const unpackedIds = ids.map(unpack);
+  if (!unpackedIds.every(isWellFormed)) return null;
+
+  return JSON.stringify({
+    aggregator: 'or',
+    conditions: unpackedIds.map((parts) => ({
+      aggregator: 'and',
+      conditions: parts.map((value, index) => ({
+        field: primaryKeys[index], operator: 'equal', value,
+      })),
+    })),
+  });
+}
+
 class PermissionMiddlewareCreator {
   constructor(collectionName) {
     this.collectionName = collectionName;
@@ -57,50 +102,45 @@ class PermissionMiddlewareCreator {
 
   // generate a middleware that will check that ids provided by the request exist
   // within the registered scope
-  _ensureRecordIdsInScope() {
+  _ensureRecordIdsInScope(hookAction = null) {
     return async (request, response, next) => {
       try {
-        const { primaryKeys, isVirtual } = Schemas.schemas[this.collectionName];
+        const { primaryKeys, isVirtual, fields } = Schemas.schemas[this.collectionName];
 
         // Smart collections does not have the scope feature
         if (isVirtual) {
           return next();
         }
 
-        // if performing a `selectAll` let the `getIdsFromRequest` handle the scopes
-        const hasBodyAttributes = request.body && request.body.data && request.body.data.attributes;
-        const attributes = hasBodyAttributes
-      && new QueryDeserializer(request.body.data.attributes).perform();
-        if (attributes.allRecords) {
-          return next();
-        }
+        const attributes = new QueryDeserializer(request.body?.data?.attributes ?? {}).perform();
+        const outOfScope = () => response.status(400)
+          .send({ error: 'Smart Action: target records are out of scope' });
 
-        // Otherwise, check that all records are within scope.
-        const filters = JSON.stringify(primaryKeys.length === 1
-          ? { field: primaryKeys[0], operator: 'in', value: attributes.ids }
-          : {
-            aggregator: 'or',
-            conditions: attributes.ids.map((compositeId) => ({
-              aggregator: 'and',
-              conditions: compositeId.split('|').map((id, index) => ({
-                field: primaryKeys[index], operator: 'equal', value: id,
-              })),
-            })),
-          });
+        const { ids } = attributes;
+        if (ids === undefined || ids === null) {
+          const action = hookAction ?? this._getSmartAction(request);
+          const isGlobal = action.type === 'global' || action.global === true;
+          return attributes.allRecords === true || isGlobal ? next() : outOfScope();
+        }
+        if (!Array.isArray(ids)) return outOfScope();
+
+        // Counted on a select-all too: the handler and the hooks still receive these ids raw.
+        const distinctIds = [...new Set(ids)];
+        if (!distinctIds.length) return next();
+
+        const filters = buildIdsFilter(primaryKeys, distinctIds, fields);
+        if (!filters) return outOfScope();
 
         // The implementation of ResourcesGetter uses the scopes !
         const counter = new RecordsCounter(
           this.modelsManager.getModelByName(this.collectionName),
           request.user,
-          { filters, timezone: request.query.timezone },
+          { filters, timezone: timezoneOf(request) },
         );
 
-        if (await counter.count() === attributes.ids.length) {
-          return next();
-        }
-
-        return response.status(400).send({ error: 'Smart Action: target records are out of scope' });
-      } catch {
+        return await counter.count() === distinctIds.length ? next() : outOfScope();
+      } catch (error) {
+        this.logger?.error(`Smart Action: failed to evaluate permissions: ${error?.stack ?? error}`);
         return response.status(500).send({ error: 'Smart Action: failed to evaluate permissions' });
       }
     };
@@ -296,6 +336,31 @@ class PermissionMiddlewareCreator {
       // Some old agents can have some code that is not correctly handling errors
       // To prevent this, we make sure that errors related to smart action rights
       // are correctly handled
+      errorHandler({ logger: this.logger }),
+    ];
+  }
+
+  /**
+   * Guards the form hooks (`load`, `change`) of a smart action with the checks its execution
+   * passes before reading a record: the role may trigger it, and the selection is in scope.
+   */
+  smartActionHook(action) {
+    return [
+      async (request, response, next) => {
+        try {
+          await this.actionAuthorizationService.assertCanRequestCustomActionParameters({
+            user: request.user,
+            customActionName: action.name,
+            collectionName: this.collectionName,
+          });
+          await this._assertSegmentQueryAllowed(request, { honorsSelection: true });
+
+          next();
+        } catch (error) {
+          next(error);
+        }
+      },
+      this._ensureRecordIdsInScope(action),
       errorHandler({ logger: this.logger }),
     ];
   }

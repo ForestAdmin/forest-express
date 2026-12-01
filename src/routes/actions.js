@@ -1,5 +1,6 @@
 const { inject } = require('@forestadmin/context');
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
+const PermissionMiddlewareCreator = require('../middlewares/permissions');
 
 /**
  * This class generates routes for handling smart actions' form hooks and legacy routes.
@@ -103,11 +104,17 @@ class Actions {
    *
    * @param {Array} actions list of actions
    */
-  buildRoutes(actions) {
-    const createDynamicRoute = (route, controller) =>
-      this.app.post(route, this.auth.ensureAuthenticated, controller);
+  buildRoutes(actions, collectionName) {
+    const permissions = new PermissionMiddlewareCreator(collectionName);
 
     actions.forEach((action) => {
+      const createDynamicRoute = (route, controller) => this.app.post(
+        route,
+        this.auth.ensureAuthenticated,
+        ...permissions.smartActionHook(action),
+        controller,
+      );
+
       // Create a `load` routes for smart actions.
       // One route is created for each action which have a `hooks.load` property.
       if (action.hooks && action.hooks.load) {
@@ -146,7 +153,7 @@ class Actions {
 
     if (!schema || !schema.actions) return;
 
-    this.buildRoutes(schema.actions);
+    this.buildRoutes(schema.actions, schema.name);
   }
 }
 

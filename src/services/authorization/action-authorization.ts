@@ -43,6 +43,19 @@ export default class ActionAuthorizationService {
     }
   }
 
+  public async assertCanRequestCustomActionParameters({
+    user: { id: userId },
+    collectionName,
+    customActionName,
+  }: Pick<CanPerformCustomActionParams, 'user' | 'collectionName' | 'customActionName'>): Promise<void> {
+    const canRequest = await this.forestAdminClient.permissionService
+      .canRequestCustomActionParameters({ userId, customActionName, collectionName });
+
+    if (!canRequest) {
+      throw new CustomActionTriggerForbiddenError();
+    }
+  }
+
   public async assertCanTriggerCustomAction({
     user: { id: userId },
     collectionName,
