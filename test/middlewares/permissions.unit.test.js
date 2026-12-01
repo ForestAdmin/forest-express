@@ -1866,6 +1866,22 @@ describe('middlewares > permissions', () => {
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
+    it.each([
+      ['a nested list', ['1', ['2', '3']]],
+      ['an object', ['1', { id: '2' }]],
+      ['null', ['1', null]],
+    ])('answers 400 without counting when a selected id is %s', async (_, ids) => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        body: { data: { attributes: { ...hookAttributes, ids } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
     it('answers 400 without counting when an id of a numeric key is not an integer', async () => {
       const { run, response, resourcesCount } = setupSmartActionHook({
         fields: [{ field: 'id', type: 'Number' }],

@@ -32,7 +32,8 @@ function buildIdsFilter(primaryKeys, ids, fields = []) {
 
   if (primaryKeys.length === 1) {
     const [key] = primaryKeys;
-    if (!ids.every((id) => isReadableKeyPart(id, typeOf(key)))) return null;
+    const isScalar = (id) => typeof id === 'string' || Number.isFinite(id);
+    if (!ids.every((id) => isScalar(id) && isReadableKeyPart(id, typeOf(key)))) return null;
 
     return JSON.stringify({ field: key, operator: 'in', value: ids });
   }
