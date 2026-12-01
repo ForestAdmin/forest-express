@@ -1387,14 +1387,17 @@ describe('middlewares > permissions', () => {
       });
 
       describe('with a simple pk', () => {
-        Schemas.schemas = {
-          users: {
-            name: 'users',
-            idField: 'id',
-            primaryKeys: ['id'],
-            isCompositePrimary: false,
-          },
-        };
+        // eslint-disable-next-line jest/no-hooks
+        beforeEach(() => {
+          Schemas.schemas = {
+            users: {
+              name: 'users',
+              idField: 'id',
+              primaryKeys: ['id'],
+              isCompositePrimary: false,
+            },
+          };
+        });
 
         it('should call next() when selecting all records', async () => {
           expect.assertions(2);
@@ -1498,14 +1501,17 @@ describe('middlewares > permissions', () => {
       });
 
       describe('with a composite pk', () => {
-        Schemas.schemas = {
-          users: {
-            name: 'users',
-            idField: 'forestCompositePrimary',
-            primaryKeys: ['bookId', 'authorId'],
-            isCompositePrimary: true,
-          },
-        };
+        // eslint-disable-next-line jest/no-hooks
+        beforeEach(() => {
+          Schemas.schemas = {
+            users: {
+              name: 'users',
+              idField: 'forestCompositePrimary',
+              primaryKeys: ['bookId', 'authorId'],
+              isCompositePrimary: true,
+            },
+          };
+        });
 
         it('should call next() when selecting all records', async () => {
           expect.assertions(2);
@@ -1523,7 +1529,7 @@ describe('middlewares > permissions', () => {
         });
 
         it('should call next() when speficied records are allowed', async () => {
-          expect.assertions(3);
+          expect.assertions(4);
 
           const request = buildRequest({ ...defaultRecordIdsInScopeAttributes, ids: ['1|1', '2|1', '3|1'] });
           const next = jest.fn();
@@ -1534,6 +1540,25 @@ describe('middlewares > permissions', () => {
           const middleware = permissionMiddlewareCreator._ensureRecordIdsInScope();
           await middleware(request, response, next);
 
+          const matchKeys = (bookId, authorId) => ({
+            aggregator: 'and',
+            conditions: [
+              { field: 'bookId', operator: 'equal', value: bookId },
+              { field: 'authorId', operator: 'equal', value: authorId },
+            ],
+          });
+          expect(dependencies.configStore.Implementation.ResourcesGetter).toHaveBeenCalledOnceWith(
+            { name: 'users' },
+            undefined,
+            {
+              filters: JSON.stringify({
+                aggregator: 'or',
+                conditions: [matchKeys('1', '1'), matchKeys('2', '1'), matchKeys('3', '1')],
+              }),
+              timezone: 'Europe/Paris',
+            },
+            undefined,
+          );
           expect(response.status).not.toHaveBeenCalled();
           expect(next).toHaveBeenCalledTimes(1);
           expect(next).toHaveBeenCalledWith();
@@ -1613,6 +1638,18 @@ describe('middlewares > permissions', () => {
       ids: ['1', '2'],
       all_records: false,
     };
+
+    function expectCountedIds(ResourcesGetter, request, ids) {
+      expect(ResourcesGetter).toHaveBeenCalledOnceWith(
+        { name: 'users' },
+        undefined,
+        {
+          filters: JSON.stringify({ field: 'id', operator: 'in', value: ids }),
+          timezone: 'Europe/Paris',
+        },
+        request.user,
+      );
+    }
 
     function setupSmartActionHook({
       body = { data: { attributes: hookAttributes } },
@@ -1731,20 +1768,14 @@ describe('middlewares > permissions', () => {
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBeNull();
-      expect(ResourcesGetter).toHaveBeenCalledOnceWith(
-        { name: 'users' },
-        undefined,
-        {
-          filters: JSON.stringify({ field: 'id', operator: 'in', value: ['1', '2'] }),
-          timezone: 'Europe/Paris',
-        },
-        request.user,
-      );
+      expectCountedIds(ResourcesGetter, request, ['1', '2']);
       expect(response.status).not.toHaveBeenCalled();
     });
 
     it('answers 400 on a select-all whose explicit ids fall outside the user scope', async () => {
-      const { run, response, ResourcesGetter } = setupSmartActionHook({
+      const {
+        run, request, response, ResourcesGetter,
+      } = setupSmartActionHook({
         count: 1,
         body: { data: { attributes: { ...hookAttributes, all_records: true } } },
       });
@@ -1752,13 +1783,12 @@ describe('middlewares > permissions', () => {
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBe('scope');
-      expect(ResourcesGetter.mock.calls[0][2].filters)
-        .toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['1', '2'] }));
+      expectCountedIds(ResourcesGetter, request, ['1', '2']);
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
     it('counts each repeated id once', async () => {
-      const { run, ResourcesGetter } = setupSmartActionHook({
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
         count: 1,
         body: { data: { attributes: { ...hookAttributes, ids: ['1', '1'] } } },
       });
@@ -1766,8 +1796,7 @@ describe('middlewares > permissions', () => {
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBeNull();
-      expect(ResourcesGetter.mock.calls[0][2].filters)
-        .toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['1'] }));
+      expectCountedIds(ResourcesGetter, request, ['1']);
     });
 
     it('answers 400 when a record action carries null ids outside a select-all', async () => {
@@ -1875,14 +1904,16 @@ describe('middlewares > permissions', () => {
     });
 
     it('counts the selected ids against the scope when all_records is not the boolean true', async () => {
-      const { run, response, resourcesCount } = setupSmartActionHook({
+      const {
+        run, request, response, ResourcesGetter,
+      } = setupSmartActionHook({
         count: 1,
         body: { data: { attributes: { ...hookAttributes, all_records: 'true' } } },
       });
 
       const { stoppedAt } = await run();
 
-      expect(resourcesCount).toHaveBeenCalledTimes(1);
+      expectCountedIds(ResourcesGetter, request, ['1', '2']);
       expect(stoppedAt).toBe('scope');
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });

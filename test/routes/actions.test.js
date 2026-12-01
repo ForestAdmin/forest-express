@@ -339,7 +339,7 @@ describe('routes > actions', () => {
       expect(response.status).toHaveBeenCalledWith(200);
     });
 
-    it('guards the change hook route the same way', async () => {
+    it('answers 403 on the change hook route when the role may not trigger the action', async () => {
       const canRequest = jest.fn().mockRejectedValue(new CustomActionTriggerForbiddenError());
 
       const { smartActionHookGetResponse, response } = await runRoute({
