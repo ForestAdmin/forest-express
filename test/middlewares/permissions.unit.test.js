@@ -156,7 +156,7 @@ describe('middlewares > permissions', () => {
     });
 
     it('should check the segment query permission when the query string carries one', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -180,14 +180,14 @@ describe('middlewares > permissions', () => {
         .export()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith();
     });
 
     it('should refuse the export when the user cannot execute the segment query', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -212,8 +212,8 @@ describe('middlewares > permissions', () => {
         .export()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith(error);
     });
@@ -455,7 +455,7 @@ describe('middlewares > permissions', () => {
     });
 
     it('should check the segment query permission when the body carries one', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -487,14 +487,14 @@ describe('middlewares > permissions', () => {
         .delete()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith();
     });
 
     it('should refuse the delete when the user cannot execute the body segment query', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -527,8 +527,8 @@ describe('middlewares > permissions', () => {
         .delete()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith(error);
     });
@@ -643,7 +643,7 @@ describe('middlewares > permissions', () => {
     });
 
     it('should check the permission for a segment from the query string', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -663,14 +663,14 @@ describe('middlewares > permissions', () => {
         .segmentQuery()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith();
     });
 
     it('should check the permission for a segment from the request body', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -699,14 +699,14 @@ describe('middlewares > permissions', () => {
         .segmentQuery()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith();
     });
 
     it('should forward the error when the user cannot execute the segment query', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -727,8 +727,8 @@ describe('middlewares > permissions', () => {
         .segmentQuery()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith(error);
     });
@@ -771,7 +771,7 @@ describe('middlewares > permissions', () => {
     });
 
     it('should still check the querystring segment on an explicit selection when the route filters on it', async () => {
-      expect.assertions(4);
+      expect.assertions(5);
 
       const collectionName = 'Sith';
 
@@ -794,8 +794,8 @@ describe('middlewares > permissions', () => {
         .segmentQuery()(request, null, next))
         .toResolve();
 
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, collectionName, 'select id from sith');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, collectionName, 'select id from sith');
       expect(next).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith();
     });
@@ -1104,8 +1104,8 @@ describe('middlewares > permissions', () => {
             executeMiddleware(smartActionPermission, request, {}),
           ).resolves.toBeUndefined();
 
-          expect(authorizationService.assertCanExecuteSegmentQuery)
-            .toHaveBeenCalledOnceWith(request.user, 'users', 'select id from users');
+          expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+          expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, 'users', 'select id from users');
           expect(actionAuthorizationService.assertCanTriggerCustomAction)
             .toHaveBeenCalledOnceWith({
               collectionName: 'users',
@@ -1529,7 +1529,7 @@ describe('middlewares > permissions', () => {
         });
 
         it('should call next() when speficied records are allowed', async () => {
-          expect.assertions(4);
+          expect.assertions(5);
 
           const request = buildRequest({ ...defaultRecordIdsInScopeAttributes, ids: ['1|1', '2|1', '3|1'] });
           const next = jest.fn();
@@ -1547,7 +1547,8 @@ describe('middlewares > permissions', () => {
               { field: 'authorId', operator: 'equal', value: authorId },
             ],
           });
-          expect(dependencies.configStore.Implementation.ResourcesGetter).toHaveBeenCalledOnceWith(
+          expect(dependencies.configStore.Implementation.ResourcesGetter).toHaveBeenCalledTimes(1);
+          expect(dependencies.configStore.Implementation.ResourcesGetter).toHaveBeenCalledWith(
             { name: 'users' },
             undefined,
             {
@@ -1640,7 +1641,8 @@ describe('middlewares > permissions', () => {
     };
 
     function expectCountedIds(ResourcesGetter, request, ids) {
-      expect(ResourcesGetter).toHaveBeenCalledOnceWith(
+      expect(ResourcesGetter).toHaveBeenCalledTimes(1);
+      expect(ResourcesGetter).toHaveBeenCalledWith(
         { name: 'users' },
         undefined,
         {
@@ -1659,6 +1661,8 @@ describe('middlewares > permissions', () => {
       primaryKeys = ['id'],
       countError = null,
       action = recordAction,
+      fields = [],
+      query = { timezone: 'Europe/Paris' },
     } = {}) {
       Schemas.schemas = {
         users: {
@@ -1667,6 +1671,7 @@ describe('middlewares > permissions', () => {
           primaryKeys,
           isCompositePrimary: primaryKeys.length > 1,
           isVirtual,
+          fields,
           actions: [action],
         },
       };
@@ -1690,7 +1695,7 @@ describe('middlewares > permissions', () => {
         },
       });
 
-      const request = { query: { timezone: 'Europe/Paris' }, body, user: { id: 30 } };
+      const request = { query, body, user: { id: 30 } };
       const send = jest.fn();
       const response = { status: jest.fn().mockReturnValue({ send }) };
       const [checkPermission, checkScope] = permissionMiddlewareCreator.smartActionHook(action);
@@ -1861,6 +1866,81 @@ describe('middlewares > permissions', () => {
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
+    it('answers 400 without counting when an id of a numeric key is not an integer', async () => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        fields: [{ field: 'id', type: 'Number' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['1', '1e3'] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
+    it('counts integer ids of a numeric key, sent as strings or numbers', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
+        fields: [{ field: 'id', type: 'Number' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['-1', 2] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expectCountedIds(ResourcesGetter, request, ['-1', 2]);
+    });
+
+    it('matches a NULL part of a composite id as null', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
+        count: 1,
+        primaryKeys: ['a', 'b'],
+        fields: [{ field: 'a', type: 'Number' }, { field: 'b', type: 'Number' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['1|null'] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expect(ResourcesGetter).toHaveBeenCalledTimes(1);
+      expect(ResourcesGetter).toHaveBeenCalledWith(
+        { name: 'users' },
+        undefined,
+        {
+          filters: JSON.stringify({
+            aggregator: 'or',
+            conditions: [{
+              aggregator: 'and',
+              conditions: [
+                { field: 'a', operator: 'equal', value: '1' },
+                { field: 'b', operator: 'equal', value: null },
+              ],
+            }],
+          }),
+          timezone: 'Europe/Paris',
+        },
+        request.user,
+      );
+    });
+
+    it('counts in UTC when the request carries no timezone', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({ query: {} });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expect(ResourcesGetter).toHaveBeenCalledTimes(1);
+      expect(ResourcesGetter).toHaveBeenCalledWith(
+        { name: 'users' },
+        undefined,
+        {
+          filters: JSON.stringify({ field: 'id', operator: 'in', value: ['1', '2'] }),
+          timezone: 'UTC',
+        },
+        request.user,
+      );
+    });
+
     it('does not check the segment of an explicit id selection', async () => {
       const { run, authorizationService } = setupSmartActionHook({
         body: {
@@ -1898,8 +1978,8 @@ describe('middlewares > permissions', () => {
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBeNull();
-      expect(authorizationService.assertCanExecuteSegmentQuery)
-        .toHaveBeenCalledOnceWith(request.user, 'users', 'select id from users');
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledTimes(1);
+      expect(authorizationService.assertCanExecuteSegmentQuery).toHaveBeenCalledWith(request.user, 'users', 'select id from users');
       expect(resourcesCount).not.toHaveBeenCalled();
     });
 

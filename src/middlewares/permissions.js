@@ -13,21 +13,45 @@ const {
   assertCanTriggerOrApproveCustomAction,
 } = require('./custom-action-request');
 
-// The filter matching packed ids on the collection's keys, or null when one lacks a key part.
-function buildIdsFilter(primaryKeys, ids) {
+const PACKED_NULL = 'null';
+const INTEGER_PATTERN = /^-?\d+$/;
+const DEFAULT_TIMEZONE = 'UTC';
+
+function timezoneOf(request) {
+  return request.query?.timezone ?? DEFAULT_TIMEZONE;
+}
+
+// A numeric key part must read as the same integer whichever way the datasource parses it.
+function isReadableKeyPart(value, type) {
+  return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
+}
+
+// The filter matching packed ids on the collection's keys, or null when one cannot be matched.
+function buildIdsFilter(primaryKeys, ids, fields = []) {
+  const typeOf = (key) => fields.find((field) => field.field === key)?.type;
+
   if (primaryKeys.length === 1) {
-    return JSON.stringify({ field: primaryKeys[0], operator: 'in', value: ids });
+    const [key] = primaryKeys;
+    if (!ids.every((id) => isReadableKeyPart(id, typeOf(key)))) return null;
+
+    return JSON.stringify({ field: key, operator: 'in', value: ids });
   }
 
-  const isWellFormed = (id) => typeof id === 'string' && id.split('|').length === primaryKeys.length;
-  if (!ids.every(isWellFormed)) return null;
+  // Composite ids pack a NULL part as the string 'null', which the datasources unpack to null.
+  const unpack = (id) => (typeof id === 'string' ? id.split('|') : [])
+    .map((part) => (part === PACKED_NULL ? null : part));
+  const isWellFormed = (parts) => parts.length === primaryKeys.length
+    && parts.every((part, index) => isReadableKeyPart(part, typeOf(primaryKeys[index])));
+
+  const unpackedIds = ids.map(unpack);
+  if (!unpackedIds.every(isWellFormed)) return null;
 
   return JSON.stringify({
     aggregator: 'or',
-    conditions: ids.map((compositeId) => ({
+    conditions: unpackedIds.map((parts) => ({
       aggregator: 'and',
-      conditions: compositeId.split('|').map((id, index) => ({
-        field: primaryKeys[index], operator: 'equal', value: id,
+      conditions: parts.map((value, index) => ({
+        field: primaryKeys[index], operator: 'equal', value,
       })),
     })),
   });
@@ -80,7 +104,7 @@ class PermissionMiddlewareCreator {
   _ensureRecordIdsInScope(hookAction = null) {
     return async (request, response, next) => {
       try {
-        const { primaryKeys, isVirtual } = Schemas.schemas[this.collectionName];
+        const { primaryKeys, isVirtual, fields } = Schemas.schemas[this.collectionName];
 
         // Smart collections does not have the scope feature
         if (isVirtual) {
@@ -103,14 +127,14 @@ class PermissionMiddlewareCreator {
         const distinctIds = [...new Set(ids)];
         if (!distinctIds.length) return next();
 
-        const filters = buildIdsFilter(primaryKeys, distinctIds);
+        const filters = buildIdsFilter(primaryKeys, distinctIds, fields);
         if (!filters) return outOfScope();
 
         // The implementation of ResourcesGetter uses the scopes !
         const counter = new RecordsCounter(
           this.modelsManager.getModelByName(this.collectionName),
           request.user,
-          { filters, timezone: request.query.timezone },
+          { filters, timezone: timezoneOf(request) },
         );
 
         return await counter.count() === distinctIds.length ? next() : outOfScope();

@@ -329,13 +329,15 @@ describe('routes > actions', () => {
         smartActionHookGetResponse, response, ensureAuthenticated, request, schemas,
       } = await runRoute({ canRequest });
 
-      expect(ensureAuthenticated).toHaveBeenCalledOnceWith(request, response, expect.any(Function));
+      expect(ensureAuthenticated).toHaveBeenCalledTimes(1);
+      expect(ensureAuthenticated).toHaveBeenCalledWith(request, response, expect.any(Function));
       expect(canRequest).toHaveBeenCalledOnceWith({
         user: request.user, customActionName: 'send invoice', collectionName: 'users',
       });
       const [action] = schemas.users.actions;
+      expect(smartActionHookGetResponse).toHaveBeenCalledTimes(1);
       expect(smartActionHookGetResponse)
-        .toHaveBeenCalledOnceWith(action, action.hooks.load, [], request);
+        .toHaveBeenCalledWith(action, action.hooks.load, [], request);
       expect(response.status).toHaveBeenCalledWith(200);
     });
 
