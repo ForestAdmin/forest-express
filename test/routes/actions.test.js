@@ -1,9 +1,14 @@
 const { init, inject } = require('@forestadmin/context');
 const ActionsRoutes = require('../../src/routes/actions');
 const SmartActionHookDeserializer = require('../../src/deserializers/smart-action-hook');
+const Schemas = require('../../src/generators/schemas');
+const { default: CustomActionTriggerForbiddenError } = require('../../src/services/authorization/errors/custom-action-trigger-forbidden-error');
 
-function initContext(schemas, smartActionHookGetResponse) {
-  init((context) => context
+function initContext(schemas, smartActionHookGetResponse, permissionDependencies = {}) {
+  init((context) => Object.entries(permissionDependencies).reduce(
+    (accumulator, [name, value]) => accumulator.addInstance(name, () => value),
+    context,
+  )
     .addInstance('logger', { warn: jest.fn(), error: jest.fn() })
     .addInstance('pathService', {
       generate: jest.fn((path) => path),
@@ -56,7 +61,7 @@ async function callHook(hooks, smartActionHookGetResponse, requestBodyDataAttrib
 
   await actions.perform(app, schema, model, implementation, {}, {});
 
-  const [, , callback] = app.post.mock.calls[0];
+  const callback = app.post.mock.calls[0].at(-1);
 
   await callback(request, response);
 
@@ -258,6 +263,100 @@ describe('routes > actions', () => {
       });
     });
   });
+  describe('before running a hook', () => {
+    async function runRoute({ canRequest, count = 1, attributes = { ids: ['1'] } }) {
+      const schemas = {
+        users: {
+          name: 'users',
+          primaryKeys: ['id'],
+          actions: [{ name: 'send invoice', hooks: { load: jest.fn() }, fields: [] }],
+        },
+      };
+      Schemas.schemas = schemas;
+      const smartActionHookGetResponse = jest.fn(() => ({ fields: [] }));
+      const { actions, model, app } = initContext(schemas, smartActionHookGetResponse, {
+        actionAuthorizationService: { assertCanRequestCustomActionParameters: canRequest },
+        authorizationService: { assertCanExecuteSegmentQuery: jest.fn() },
+        modelsManager: { getModelByName: jest.fn(() => ({ name: 'users' })) },
+        configStore: {
+          Implementation: {
+            getModelName: jest.fn(() => 'users'),
+            ResourcesGetter: jest.fn(() => ({ count: jest.fn().mockResolvedValue(count) })),
+          },
+        },
+      });
+      const ensureAuthenticated = jest.fn((request, response, next) => next());
+
+      await actions.perform(app, schemas[model.name], model, {}, {}, { ensureAuthenticated });
+
+      const [, ...handlers] = app.post.mock.calls[0];
+      const request = {
+        body: { data: { attributes } }, query: { timezone: 'Europe/Paris' }, user: { id: 1 },
+      };
+      const send = jest.fn();
+      const response = { status: jest.fn(() => ({ send })) };
+
+      // Express semantics: an error skips to the next error handler, a handler that does not call
+      // `next` ends the chain.
+      const runFrom = async (index, error) => {
+        const handler = handlers[index];
+        if (!handler) return;
+        const isErrorHandler = handler.length === 4;
+        if (isErrorHandler !== Boolean(error)) {
+          await runFrom(index + 1, error);
+          return;
+        }
+        let nextCall;
+        const next = (nextError) => { nextCall = { error: nextError }; };
+        await (isErrorHandler
+          ? handler(error, request, response, next)
+          : handler(request, response, next));
+        if (nextCall) await runFrom(index + 1, nextCall.error);
+      };
+      await runFrom(0);
+
+      return {
+        smartActionHookGetResponse, response, send, ensureAuthenticated, request,
+      };
+    }
+
+    it('runs the hook once the user role may trigger the action and the records are in scope', async () => {
+      const canRequest = jest.fn().mockResolvedValue();
+
+      const {
+        smartActionHookGetResponse, response, ensureAuthenticated, request,
+      } = await runRoute({ canRequest });
+
+      expect(ensureAuthenticated).toHaveBeenCalledTimes(1);
+      expect(canRequest).toHaveBeenCalledOnceWith({
+        user: request.user, customActionName: 'send invoice', collectionName: 'users',
+      });
+      expect(smartActionHookGetResponse).toHaveBeenCalledTimes(1);
+      expect(response.status).toHaveBeenCalledWith(200);
+    });
+
+    it('answers 403 without running the hook when the user role may not trigger the action', async () => {
+      const canRequest = jest.fn().mockRejectedValue(new CustomActionTriggerForbiddenError());
+
+      const { smartActionHookGetResponse, response } = await runRoute({ canRequest });
+
+      expect(smartActionHookGetResponse).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(403);
+    });
+
+    it('answers 400 without running the hook when a selected record is outside the user scope', async () => {
+      const canRequest = jest.fn().mockResolvedValue();
+
+      const { smartActionHookGetResponse, response, send } = await runRoute({
+        canRequest, count: 1, attributes: { ids: ['1', '2'] },
+      });
+
+      expect(smartActionHookGetResponse).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+      expect(send).toHaveBeenCalledOnceWith({ error: 'Smart Action: target records are out of scope' });
+    });
+  });
+
   describe('when the action is a single-record action', () => {
     const message = 'This action can only be triggered on one record at a time.';
 

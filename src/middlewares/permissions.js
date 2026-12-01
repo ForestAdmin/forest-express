@@ -67,20 +67,23 @@ class PermissionMiddlewareCreator {
           return next();
         }
 
-        // if performing a `selectAll` let the `getIdsFromRequest` handle the scopes
-        const hasBodyAttributes = request.body && request.body.data && request.body.data.attributes;
-        const attributes = hasBodyAttributes
-      && new QueryDeserializer(request.body.data.attributes).perform();
-        if (attributes.allRecords) {
+        const attributes = new QueryDeserializer(request.body?.data?.attributes ?? {}).perform();
+        // Strict, as `RecordsGetter#getIdsFromRequest`: whatever it does not read as a select-all
+        // resolves to the raw ids, so those are the ids counted here.
+        if (attributes.allRecords === true) {
           return next();
         }
 
-        // Otherwise, check that all records are within scope.
+        const ids = attributes.ids ?? [];
+        if (!ids.length) {
+          return next();
+        }
+
         const filters = JSON.stringify(primaryKeys.length === 1
-          ? { field: primaryKeys[0], operator: 'in', value: attributes.ids }
+          ? { field: primaryKeys[0], operator: 'in', value: ids }
           : {
             aggregator: 'or',
-            conditions: attributes.ids.map((compositeId) => ({
+            conditions: ids.map((compositeId) => ({
               aggregator: 'and',
               conditions: compositeId.split('|').map((id, index) => ({
                 field: primaryKeys[index], operator: 'equal', value: id,
@@ -95,7 +98,7 @@ class PermissionMiddlewareCreator {
           { filters, timezone: request.query.timezone },
         );
 
-        if (await counter.count() === attributes.ids.length) {
+        if (await counter.count() === ids.length) {
           return next();
         }
 
@@ -296,6 +299,31 @@ class PermissionMiddlewareCreator {
       // Some old agents can have some code that is not correctly handling errors
       // To prevent this, we make sure that errors related to smart action rights
       // are correctly handled
+      errorHandler({ logger: this.logger }),
+    ];
+  }
+
+  /**
+   * Guards the form hooks (`load`, `change`) of a smart action with the checks its execution
+   * passes before reading a record: the role may trigger it, and the selection is in scope.
+   */
+  smartActionHook(action) {
+    return [
+      async (request, response, next) => {
+        try {
+          await this.actionAuthorizationService.assertCanRequestCustomActionParameters({
+            user: request.user,
+            customActionName: action.name,
+            collectionName: this.collectionName,
+          });
+          await this._assertSegmentQueryAllowed(request, { honorsSelection: true });
+
+          next();
+        } catch (error) {
+          next(error);
+        }
+      },
+      this._ensureRecordIdsInScope(),
       errorHandler({ logger: this.logger }),
     ];
   }

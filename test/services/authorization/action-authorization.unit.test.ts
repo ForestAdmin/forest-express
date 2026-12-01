@@ -24,6 +24,7 @@ describe('actionAuthorizationService', () => {
       canExecuteSegmentQuery: jest.fn(),
       canApproveCustomAction: jest.fn(),
       canTriggerCustomAction: jest.fn(),
+      canRequestCustomActionParameters: jest.fn(),
       doesTriggerCustomActionRequiresApproval: jest.fn(),
 
       getConditionalTriggerCondition: jest.fn(),
@@ -61,6 +62,27 @@ describe('actionAuthorizationService', () => {
       } as unknown as ConstructorParameters<typeof ActionAuthorizationService>[0],
     );
   }
+
+  describe('assertCanRequestCustomActionParameters', () => {
+    it('resolves when the user role may trigger the action', async () => {
+      forestAdminClient.permissionService.canRequestCustomActionParameters.mockResolvedValue(true);
+
+      await expect(makeActionAuthorizationService().assertCanRequestCustomActionParameters({
+        user, customActionName, collectionName,
+      })).resolves.toBeUndefined();
+
+      expect(forestAdminClient.permissionService.canRequestCustomActionParameters)
+        .toHaveBeenCalledWith({ userId: 1, customActionName, collectionName });
+    });
+
+    it('throws CustomActionTriggerForbiddenError when the user role may not trigger the action', async () => {
+      forestAdminClient.permissionService.canRequestCustomActionParameters.mockResolvedValue(false);
+
+      await expect(makeActionAuthorizationService().assertCanRequestCustomActionParameters({
+        user, customActionName, collectionName,
+      })).rejects.toThrow(CustomActionTriggerForbiddenError);
+    });
+  });
 
   describe('assertCanTriggerCustomAction', () => {
     describe('trigger does not require approval', () => {
