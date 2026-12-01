@@ -1,3 +1,10 @@
+## [10.10.1](https://github.com/ForestAdmin/forest-express/compare/v10.10.0...v10.10.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **smart-action:** check the action permission and the scope on form hooks ([#1073](https://github.com/ForestAdmin/forest-express/issues/1073)) ([e59f499](https://github.com/ForestAdmin/forest-express/commit/e59f499e1c3137b1db24acf0de9fb75020da06c8))
+
 # [10.10.0](https://github.com/ForestAdmin/forest-express/compare/v10.9.8...v10.10.0) (2026-11-26)
 
 
