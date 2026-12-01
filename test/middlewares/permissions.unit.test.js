@@ -1882,10 +1882,17 @@ describe('middlewares > permissions', () => {
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
-    it('answers 400 without counting when an id of a numeric key is not an integer', async () => {
+    it.each([
+      ['a word', 'abc'],
+      ['an exponent', '1e3'],
+      ['an exponent beyond the double range', '1e400'],
+      ['Infinity', 'Infinity'],
+      ['an empty string', ''],
+      ['a bare decimal point', '1.'],
+    ])('answers 400 without counting when an id of a numeric key is %s', async (_, id) => {
       const { run, response, resourcesCount } = setupSmartActionHook({
         fields: [{ field: 'id', type: 'Number' }],
-        body: { data: { attributes: { ...hookAttributes, ids: ['1', '1e3'] } } },
+        body: { data: { attributes: { ...hookAttributes, ids: ['1', id] } } },
       });
 
       const { stoppedAt } = await run();
@@ -1905,6 +1912,94 @@ describe('middlewares > permissions', () => {
 
       expect(stoppedAt).toBeNull();
       expectCountedIds(ResourcesGetter, request, ['-1', 2]);
+    });
+
+    it('counts integer ids of a numeric key beyond 2^53 as the strings sent', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
+        fields: [{ field: 'id', type: 'Number' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['9007199254740993', '9007199254740995'] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expectCountedIds(ResourcesGetter, request, ['9007199254740993', '9007199254740995']);
+    });
+
+    it('counts decimal ids of a numeric key, sent as strings or numbers', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
+        count: 3,
+        fields: [{ field: 'id', type: 'Number' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['1.00', '-2.5', 3.75] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expectCountedIds(ResourcesGetter, request, ['1.00', '-2.5', 3.75]);
+    });
+
+    it('counts a composite id whose numeric part is a decimal', async () => {
+      const { run, request, ResourcesGetter } = setupSmartActionHook({
+        count: 1,
+        primaryKeys: ['a', 'b'],
+        fields: [{ field: 'a', type: 'Number' }, { field: 'b', type: 'String' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['1.50|x'] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expect(ResourcesGetter).toHaveBeenCalledTimes(1);
+      expect(ResourcesGetter).toHaveBeenCalledWith(
+        { name: 'users' },
+        undefined,
+        {
+          filters: JSON.stringify({
+            aggregator: 'or',
+            conditions: [{
+              aggregator: 'and',
+              conditions: [
+                { field: 'a', operator: 'equal', value: '1.50' },
+                { field: 'b', operator: 'equal', value: 'x' },
+              ],
+            }],
+          }),
+          timezone: 'Europe/Paris',
+        },
+        request.user,
+      );
+    });
+
+    it.each([
+      ['a word', 'abc|x'],
+      ['an exponent', '1e3|x'],
+    ])('answers 400 without counting when the numeric part of a composite id is %s', async (_, id) => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        primaryKeys: ['a', 'b'],
+        fields: [{ field: 'a', type: 'Number' }, { field: 'b', type: 'String' }],
+        body: { data: { attributes: { ...hookAttributes, ids: [id] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
+    it('answers 400 without counting when a decimal composite id has a part too many', async () => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        primaryKeys: ['a', 'b'],
+        fields: [{ field: 'a', type: 'Number' }, { field: 'b', type: 'String' }],
+        body: { data: { attributes: { ...hookAttributes, ids: ['1.5|x|y'] } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
     it('matches a NULL part of a composite id as null', async () => {

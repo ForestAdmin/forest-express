@@ -14,16 +14,17 @@ const {
 } = require('./custom-action-request');
 
 const PACKED_NULL = 'null';
-const INTEGER_PATTERN = /^-?\d+$/;
+const NUMERIC_PATTERN = /^-?\d+(\.\d+)?$/;
 const DEFAULT_TIMEZONE = 'UTC';
 
 function timezoneOf(request) {
   return request.query?.timezone ?? DEFAULT_TIMEZONE;
 }
 
-// A numeric key part must read as the same integer whichever way the datasource parses it.
+// A numeric key part must read as the same number whichever way the datasource parses it:
+// plain digits with an optional fraction, as DECIMAL keys come back as strings like '1.00'.
 function isReadableKeyPart(value, type) {
-  return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
+  return value === null || type !== 'Number' || NUMERIC_PATTERN.test(String(value));
 }
 
 // The filter matching packed ids on the collection's keys, or null when one cannot be matched.
