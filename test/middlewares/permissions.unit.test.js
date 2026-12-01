@@ -1597,6 +1597,8 @@ describe('middlewares > permissions', () => {
       isVirtual = false,
       canRequest = jest.fn().mockResolvedValue(),
       primaryKeys = ['id'],
+      unscopedCount = count,
+      countError = null,
     } = {}) {
       Schemas.schemas = {
         users: {
@@ -1608,7 +1610,10 @@ describe('middlewares > permissions', () => {
           actions: [action],
         },
       };
-      const resourcesCount = jest.fn().mockResolvedValue(count);
+      const resourcesCount = jest.fn(async ({ excludesScope }) => (
+        excludesScope ? unscopedCount : count));
+      if (countError) resourcesCount.mockRejectedValue(countError);
+      const logger = { error: jest.fn() };
       const ResourcesGetter = jest.fn().mockImplementation(() => ({ count: resourcesCount }));
       const actionAuthorizationService = { assertCanRequestCustomActionParameters: canRequest };
       const authorizationService = { assertCanExecuteSegmentQuery: jest.fn().mockResolvedValue() };
@@ -1616,6 +1621,7 @@ describe('middlewares > permissions', () => {
         ...defaultDependencies,
         actionAuthorizationService,
         authorizationService,
+        logger,
         modelsManager: { getModelByName: jest.fn().mockReturnValue({ name: 'users' }) },
         configStore: {
           Implementation: {
@@ -1648,6 +1654,7 @@ describe('middlewares > permissions', () => {
         send,
         resourcesCount,
         ResourcesGetter,
+        logger,
         actionAuthorizationService,
         authorizationService,
       };
@@ -1717,6 +1724,7 @@ describe('middlewares > permissions', () => {
     it('answers 400 on a select-all whose explicit ids fall outside the user scope', async () => {
       const { run, response, ResourcesGetter } = setupSmartActionHook({
         count: 1,
+        unscopedCount: 2,
         body: { data: { attributes: { ...hookAttributes, all_records: true } } },
       });
 
@@ -1726,6 +1734,45 @@ describe('middlewares > permissions', () => {
       expect(ResourcesGetter.mock.calls[0][2].filters)
         .toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['1', '2'] }));
       expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
+    it('goes on with a select-all whose explicit ids include a row deleted since the listing', async () => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        count: 1,
+        unscopedCount: 1,
+        body: { data: { attributes: { ...hookAttributes, all_records: true } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expect(resourcesCount).toHaveBeenNthCalledWith(1, { excludesScope: false });
+      expect(resourcesCount).toHaveBeenNthCalledWith(2, { excludesScope: true });
+      expect(response.status).not.toHaveBeenCalled();
+    });
+
+    it('goes on with no record to check when the selected ids are null', async () => {
+      const { run, resourcesCount } = setupSmartActionHook({
+        body: { data: { attributes: { ...hookAttributes, ids: null } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBeNull();
+      expect(resourcesCount).not.toHaveBeenCalled();
+    });
+
+    it('answers 500 and logs the message when the count fails on a circular error', async () => {
+      const countError = new Error('boom');
+      countError.self = countError;
+      const { run, response, logger } = setupSmartActionHook({ countError });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(logger.error)
+        .toHaveBeenCalledOnceWith('Smart Action: failed to evaluate permissions: boom');
+      expect(response.status).toHaveBeenCalledOnceWith(500);
     });
 
     it('answers 400 without counting when the selected ids are not a list', async () => {

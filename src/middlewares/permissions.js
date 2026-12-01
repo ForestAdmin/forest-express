@@ -74,7 +74,7 @@ class PermissionMiddlewareCreator {
         // A select-all resolves its records under the scope (`RecordsGetter#getIdsFromRequest`),
         // but ids sent beside it still reach the handler raw, so they are counted all the same.
         const { ids } = attributes;
-        if (ids === undefined) return next();
+        if (ids === undefined || ids === null) return next();
         if (!Array.isArray(ids)) return outOfScope();
         if (!ids.length) return next();
 
@@ -100,14 +100,18 @@ class PermissionMiddlewareCreator {
           request.user,
           { filters, timezone: request.query.timezone },
         );
+        const inScope = await counter.count();
 
-        if (await counter.count() === ids.length) {
-          return next();
+        if (attributes.allRecords === true) {
+          // Listed rows deleted since, or repeated, exist in neither count: only rows outside the
+          // scope tell the two apart.
+          counter.excludesScope = true;
+          return inScope === await counter.count() ? next() : outOfScope();
         }
 
-        return outOfScope();
+        return inScope === ids.length ? next() : outOfScope();
       } catch (error) {
-        this.logger?.error('Smart Action: failed to evaluate permissions', error);
+        this.logger?.error(`Smart Action: failed to evaluate permissions: ${error?.message}`);
         return response.status(500).send({ error: 'Smart Action: failed to evaluate permissions' });
       }
     };
