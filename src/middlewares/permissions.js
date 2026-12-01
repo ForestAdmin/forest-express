@@ -13,6 +13,26 @@ const {
   assertCanTriggerOrApproveCustomAction,
 } = require('./custom-action-request');
 
+// The filter matching packed ids on the collection's keys, or null when one lacks a key part.
+function buildIdsFilter(primaryKeys, ids) {
+  if (primaryKeys.length === 1) {
+    return JSON.stringify({ field: primaryKeys[0], operator: 'in', value: ids });
+  }
+
+  const isWellFormed = (id) => typeof id === 'string' && id.split('|').length === primaryKeys.length;
+  if (!ids.every(isWellFormed)) return null;
+
+  return JSON.stringify({
+    aggregator: 'or',
+    conditions: ids.map((compositeId) => ({
+      aggregator: 'and',
+      conditions: compositeId.split('|').map((id, index) => ({
+        field: primaryKeys[index], operator: 'equal', value: id,
+      })),
+    })),
+  });
+}
+
 class PermissionMiddlewareCreator {
   constructor(collectionName) {
     this.collectionName = collectionName;
@@ -57,7 +77,7 @@ class PermissionMiddlewareCreator {
 
   // generate a middleware that will check that ids provided by the request exist
   // within the registered scope
-  _ensureRecordIdsInScope() {
+  _ensureRecordIdsInScope(hookAction = null) {
     return async (request, response, next) => {
       try {
         const { primaryKeys, isVirtual } = Schemas.schemas[this.collectionName];
@@ -71,28 +91,20 @@ class PermissionMiddlewareCreator {
         const outOfScope = () => response.status(400)
           .send({ error: 'Smart Action: target records are out of scope' });
 
-        // A select-all resolves its records under the scope (`RecordsGetter#getIdsFromRequest`),
-        // but ids sent beside it still reach the handler raw, so they are counted all the same.
         const { ids } = attributes;
-        if (ids === undefined || ids === null) return next();
+        if (ids === undefined || ids === null) {
+          const action = hookAction ?? this._getSmartAction(request);
+          const isGlobal = action.type === 'global' || action.global === true;
+          return attributes.allRecords === true || isGlobal ? next() : outOfScope();
+        }
         if (!Array.isArray(ids)) return outOfScope();
-        if (!ids.length) return next();
 
-        const isWellFormed = (id) => primaryKeys.length === 1
-          || (typeof id === 'string' && id.split('|').length === primaryKeys.length);
-        if (!ids.every(isWellFormed)) return outOfScope();
+        // Counted on a select-all too: the handler and the hooks still receive these ids raw.
+        const distinctIds = [...new Set(ids)];
+        if (!distinctIds.length) return next();
 
-        const filters = JSON.stringify(primaryKeys.length === 1
-          ? { field: primaryKeys[0], operator: 'in', value: ids }
-          : {
-            aggregator: 'or',
-            conditions: ids.map((compositeId) => ({
-              aggregator: 'and',
-              conditions: compositeId.split('|').map((id, index) => ({
-                field: primaryKeys[index], operator: 'equal', value: id,
-              })),
-            })),
-          });
+        const filters = buildIdsFilter(primaryKeys, distinctIds);
+        if (!filters) return outOfScope();
 
         // The implementation of ResourcesGetter uses the scopes !
         const counter = new RecordsCounter(
@@ -100,18 +112,10 @@ class PermissionMiddlewareCreator {
           request.user,
           { filters, timezone: request.query.timezone },
         );
-        const inScope = await counter.count();
 
-        if (attributes.allRecords === true) {
-          // Listed rows deleted since, or repeated, exist in neither count: only rows outside the
-          // scope tell the two apart.
-          counter.excludesScope = true;
-          return inScope === await counter.count() ? next() : outOfScope();
-        }
-
-        return inScope === ids.length ? next() : outOfScope();
+        return await counter.count() === distinctIds.length ? next() : outOfScope();
       } catch (error) {
-        this.logger?.error(`Smart Action: failed to evaluate permissions: ${error?.message}`);
+        this.logger?.error(`Smart Action: failed to evaluate permissions: ${error?.stack ?? error}`);
         return response.status(500).send({ error: 'Smart Action: failed to evaluate permissions' });
       }
     };
@@ -331,7 +335,7 @@ class PermissionMiddlewareCreator {
           next(error);
         }
       },
-      this._ensureRecordIdsInScope(),
+      this._ensureRecordIdsInScope(action),
       errorHandler({ logger: this.logger }),
     ];
   }

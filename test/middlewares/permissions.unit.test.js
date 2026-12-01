@@ -1411,6 +1411,29 @@ describe('middlewares > permissions', () => {
           expect(next).toHaveBeenCalledWith();
         });
 
+        it('answers 400 on the execute route of a bulk action sent without ids', async () => {
+          Schemas.schemas = {
+            users: {
+              name: 'users',
+              idField: 'id',
+              primaryKeys: ['id'],
+              isCompositePrimary: false,
+              actions: [{ name: 'known-action', type: 'bulk' }],
+            },
+          };
+          const request = buildRequest({ collection_name: 'users', all_records: false });
+          Object.assign(request, { baseUrl: '/forest', path: '/actions/known-action', method: 'POST' });
+          const statusReturnValue = { send: jest.fn() };
+          const response = { status: jest.fn().mockReturnValue(statusReturnValue) };
+          const next = jest.fn();
+
+          const permissionMiddlewareCreator = createPermissionMiddlewareCreator('users', getDependencies());
+          await permissionMiddlewareCreator.smartAction()[2](request, response, next);
+
+          expect(response.status).toHaveBeenCalledOnceWith(400);
+          expect(next).not.toHaveBeenCalled();
+        });
+
         it('counts the ids of the execute route when all_records is not the boolean true', async () => {
           expect.assertions(2);
 
@@ -1584,7 +1607,7 @@ describe('middlewares > permissions', () => {
   });
 
   describe('smartActionHook', () => {
-    const action = { name: 'known-action' };
+    const recordAction = { name: 'known-action', type: 'bulk' };
     const hookAttributes = {
       collection_name: 'users',
       ids: ['1', '2'],
@@ -1597,8 +1620,8 @@ describe('middlewares > permissions', () => {
       isVirtual = false,
       canRequest = jest.fn().mockResolvedValue(),
       primaryKeys = ['id'],
-      unscopedCount = count,
       countError = null,
+      action = recordAction,
     } = {}) {
       Schemas.schemas = {
         users: {
@@ -1610,8 +1633,7 @@ describe('middlewares > permissions', () => {
           actions: [action],
         },
       };
-      const resourcesCount = jest.fn(async ({ excludesScope }) => (
-        excludesScope ? unscopedCount : count));
+      const resourcesCount = jest.fn().mockResolvedValue(count);
       if (countError) resourcesCount.mockRejectedValue(countError);
       const logger = { error: jest.fn() };
       const ResourcesGetter = jest.fn().mockImplementation(() => ({ count: resourcesCount }));
@@ -1724,7 +1746,6 @@ describe('middlewares > permissions', () => {
     it('answers 400 on a select-all whose explicit ids fall outside the user scope', async () => {
       const { run, response, ResourcesGetter } = setupSmartActionHook({
         count: 1,
-        unscopedCount: 2,
         body: { data: { attributes: { ...hookAttributes, all_records: true } } },
       });
 
@@ -1736,24 +1757,34 @@ describe('middlewares > permissions', () => {
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
-    it('goes on with a select-all whose explicit ids include a row deleted since the listing', async () => {
-      const { run, response, resourcesCount } = setupSmartActionHook({
+    it('counts each repeated id once', async () => {
+      const { run, ResourcesGetter } = setupSmartActionHook({
         count: 1,
-        unscopedCount: 1,
-        body: { data: { attributes: { ...hookAttributes, all_records: true } } },
+        body: { data: { attributes: { ...hookAttributes, ids: ['1', '1'] } } },
       });
 
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBeNull();
-      expect(resourcesCount).toHaveBeenNthCalledWith(1, { excludesScope: false });
-      expect(resourcesCount).toHaveBeenNthCalledWith(2, { excludesScope: true });
-      expect(response.status).not.toHaveBeenCalled();
+      expect(ResourcesGetter.mock.calls[0][2].filters)
+        .toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['1'] }));
     });
 
-    it('goes on with no record to check when the selected ids are null', async () => {
-      const { run, resourcesCount } = setupSmartActionHook({
+    it('answers 400 when a record action carries null ids outside a select-all', async () => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
         body: { data: { attributes: { ...hookAttributes, ids: null } } },
+      });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
+    it('goes on with no ids on a select-all', async () => {
+      const { run, resourcesCount } = setupSmartActionHook({
+        body: { data: { attributes: { collection_name: 'users', all_records: true } } },
       });
 
       const { stoppedAt } = await run();
@@ -1762,7 +1793,7 @@ describe('middlewares > permissions', () => {
       expect(resourcesCount).not.toHaveBeenCalled();
     });
 
-    it('answers 500 and logs the message when the count fails on a circular error', async () => {
+    it('answers 500 and logs the stack when the count fails on a circular error', async () => {
       const countError = new Error('boom');
       countError.self = countError;
       const { run, response, logger } = setupSmartActionHook({ countError });
@@ -1770,8 +1801,9 @@ describe('middlewares > permissions', () => {
       const { stoppedAt } = await run();
 
       expect(stoppedAt).toBe('scope');
-      expect(logger.error)
-        .toHaveBeenCalledOnceWith('Smart Action: failed to evaluate permissions: boom');
+      expect(logger.error).toHaveBeenCalledOnceWith(
+        `Smart Action: failed to evaluate permissions: ${countError.stack}`,
+      );
       expect(response.status).toHaveBeenCalledOnceWith(500);
     });
 
@@ -1855,8 +1887,21 @@ describe('middlewares > permissions', () => {
       expect(response.status).toHaveBeenCalledOnceWith(400);
     });
 
-    it('goes on with no record to check when the hook body carries no selection', async () => {
+    it('answers 400 when the hook body of a record action carries no selection', async () => {
       const { run, response, resourcesCount } = setupSmartActionHook({ body: {} });
+
+      const { stoppedAt } = await run();
+
+      expect(stoppedAt).toBe('scope');
+      expect(resourcesCount).not.toHaveBeenCalled();
+      expect(response.status).toHaveBeenCalledOnceWith(400);
+    });
+
+    it('goes on with no record to check when a global action hook carries no selection', async () => {
+      const { run, response, resourcesCount } = setupSmartActionHook({
+        body: {},
+        action: { name: 'known-action', type: 'global' },
+      });
 
       const { stoppedAt, next } = await run();
 
