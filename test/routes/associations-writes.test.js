@@ -249,7 +249,7 @@ describe('routes > associations > writes', () => {
     });
 
     it('answers 404 when the parent record is outside the scope', async () => {
-      expect.assertions(2);
+      expect.assertions(3);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(
@@ -258,6 +258,23 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(result.error.status).toBe(404);
+      expect(services.HasManyAssociator).not.toHaveBeenCalled();
+    });
+
+    it('passes on a failure to count the associated records', async () => {
+      expect.assertions(2);
+      const failure = new Error('connection lost');
+      const { app, services, Implementation } = setupAssociations();
+      const scoped = Implementation.ResourcesGetter.getMockImplementation();
+      // The parent record is counted first, then the associated records.
+      Implementation.ResourcesGetter
+        .mockImplementationOnce(scoped)
+        .mockImplementationOnce(() => ({ count: () => Promise.reject(failure) }));
+
+      const result = await runRoute(findRoute(app.post, route), request({ route, body }));
+
+      expect(result.error).toBe(failure);
       expect(services.HasManyAssociator).not.toHaveBeenCalled();
     });
 
@@ -294,6 +311,7 @@ describe('routes > associations > writes', () => {
       ['every record is outside the scope', [{ id: '9' }]],
       ['an id is an object', [{ id: { $gt: '' } }]],
       ['the list is empty', []],
+      ['the records are not given as a list', { cars: { id: '7' } }],
     ])('writes nothing when %s', async (_label, data) => {
       expect.assertions(2);
       const { app, services } = setupAssociations();
@@ -375,7 +393,7 @@ describe('routes > associations > writes', () => {
     });
 
     it.each([undefined, 'true'])('answers 404 when the parent record is outside the scope (delete=%s)', async (deleteFlag) => {
-      expect.assertions(2);
+      expect.assertions(3);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(
@@ -386,6 +404,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(result.error.status).toBe(404);
       expect(services.HasManyDissociator).not.toHaveBeenCalled();
     });
 
@@ -438,7 +457,7 @@ describe('routes > associations > writes', () => {
         );
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(services.HasManyDissociator).toHaveBeenCalledOnce();
+        expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }, { id: '8' }] });
         expect(assertCanEdit).not.toHaveBeenCalled();
       });
 
@@ -484,7 +503,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(services.BelongsToUpdater).toHaveBeenCalledOnce();
+      expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '3', type: 'companies' } });
       expect(counts).toStrictEqual([
         countOf('owners', ['42']),
         countOf('companies', ['3']),
@@ -506,7 +525,7 @@ describe('routes > associations > writes', () => {
     });
 
     it('answers 404 when the record is outside the scope', async () => {
-      expect.assertions(2);
+      expect.assertions(3);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(
@@ -515,6 +534,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(result.error.status).toBe(404);
       expect(services.BelongsToUpdater).not.toHaveBeenCalled();
     });
 
@@ -647,7 +667,7 @@ describe('routes > associations > writes', () => {
       });
 
       it('answers 404 when the parent record is outside the scope', async () => {
-        expect.assertions(2);
+        expect.assertions(3);
         const { app, services } = setupAssociations({ records: linkedTo({}) });
 
         const result = await runRoute(
@@ -656,7 +676,24 @@ describe('routes > associations > writes', () => {
         );
 
         expect(result.error).toBeInstanceOf(NotFoundError);
+        expect(result.error.status).toBe(404);
         expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+      });
+
+      it('links a record of a smart collection without reading or counting it', async () => {
+        expect.assertions(4);
+        const {
+          app, services, counts, gets,
+        } = setupAssociations({
+          virtual: ['passports'], records: linkedTo({}),
+        });
+
+        const result = await runRoute(findRoute(app.put, hasOneRoute), link('6'));
+
+        expect(result).toStrictEqual(NO_CONTENT);
+        expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '6' } });
+        expect(countedCollections(counts)).toStrictEqual(['owners']);
+        expect(gets).toStrictEqual([]);
       });
 
       it('passes on a failure to read the record linked so far', async () => {
@@ -689,7 +726,12 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.put, route), update());
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(services.EmbeddedDocumentUpdater).toHaveBeenCalledOnce();
+      expect(services.EmbeddedDocumentUpdater).toHaveBeenCalledWith(
+        { name: 'owners' },
+        { recordId: '42', recordIndex: '0' },
+        'addresses',
+        { city: 'Paris' },
+      );
       expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
@@ -704,12 +746,13 @@ describe('routes > associations > writes', () => {
     });
 
     it('answers 404 when the record is outside the scope', async () => {
-      expect.assertions(2);
+      expect.assertions(3);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(findRoute(app.put, route), update('43'));
 
       expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(result.error.status).toBe(404);
       expect(services.EmbeddedDocumentUpdater).not.toHaveBeenCalled();
     });
 

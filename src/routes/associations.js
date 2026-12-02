@@ -215,18 +215,27 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     };
   }
 
+  function keepHasManyLinkedInScope(associationName, permissionMiddlewareCreator, readIds) {
+    // An embedded has-many has no related collection, so no scope of its own.
+    const relatedModelName = getAssociationField(associationName);
+    if (!relatedModelName) return (request, response, next) => next();
+
+    return permissionMiddlewareCreator.keepLinkedInScope(relatedModelName, {
+      readIds,
+      writeIds: writeLinkedIds,
+    });
+  }
+
   this.perform = () => {
     // NOTICE: HasMany associations routes
     _.each(SchemaUtil.getHasManyAssociations(schema), (association) => {
       const relatedModelName = getAssociationField(association.field) || modelName;
       const permissionMiddlewareCreator = new PermissionMiddlewareCreator(relatedModelName);
-      // An embedded has-many has no related collection, so no scope of its own.
-      const keepLinkedInScope = getAssociationField(association.field)
-        ? permissionMiddlewareCreator.keepLinkedInScope(relatedModelName, {
-          readIds: readLinkedIds,
-          writeIds: writeLinkedIds,
-        })
-        : (request, response, next) => next();
+      const keepLinkedInScope = (readIds) => keepHasManyLinkedInScope(
+        association.field,
+        permissionMiddlewareCreator,
+        readIds,
+      );
 
       app.get(path.generate(`${modelName}/:recordId/relationships/${
         association.field}.csv`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), exportCSV);
@@ -244,7 +253,8 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
         permissionMiddlewareCreator.segmentQuery(),
         recordPermissions.requireRecordInScope(),
-        keepLinkedInScope,
+        // Associating has no select-all: a body naming no record links none.
+        keepLinkedInScope((request) => readLinkedIds(request) ?? []),
         add,
       );
       // NOTICE: This route only works for embedded has many
@@ -264,7 +274,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
           ? { delete: [relatedModelName] }
           : { edit: [relatedModelName] })),
         recordPermissions.requireRecordInScope(),
-        keepLinkedInScope,
+        keepLinkedInScope(readLinkedIds),
         remove,
       );
     });

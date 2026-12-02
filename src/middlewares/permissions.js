@@ -28,6 +28,11 @@ function isReadableKeyPart(value, type) {
   return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
 }
 
+// A record's id packed as the datasources read it, its keys joined by '|', a NULL part as 'null'.
+function packId(primaryKeys, record) {
+  return primaryKeys.map((key) => record[key] ?? PACKED_NULL).join('|');
+}
+
 // The filter matching packed ids on the collection's keys, or null when one cannot be matched.
 function buildIdsFilter(primaryKeys, ids, fields = []) {
   const typeOf = (key) => fields.find((field) => field.field === key)?.type;
@@ -107,7 +112,7 @@ class PermissionMiddlewareCreator {
   _ensureRecordIdsInScope(hookAction = null) {
     return async (request, response, next) => {
       try {
-        const { primaryKeys, isVirtual, fields } = Schemas.schemas[this.collectionName];
+        const { isVirtual } = Schemas.schemas[this.collectionName];
 
         // Smart collections does not have the scope feature
         if (isVirtual) {
@@ -130,17 +135,8 @@ class PermissionMiddlewareCreator {
         const distinctIds = [...new Set(ids)];
         if (!distinctIds.length) return next();
 
-        const filters = buildIdsFilter(primaryKeys, distinctIds, fields);
-        if (!filters) return outOfScope();
-
-        // The implementation of ResourcesGetter uses the scopes !
-        const counter = new RecordsCounter(
-          this.modelsManager.getModelByName(this.collectionName),
-          request.user,
-          { filters, timezone: timezoneOf(request) },
-        );
-
-        return await counter.count() === distinctIds.length ? next() : outOfScope();
+        const inScope = await this._countInScope(this.collectionName, distinctIds, request);
+        return inScope === distinctIds.length ? next() : outOfScope();
       } catch (error) {
         this.logger?.error(`Smart Action: failed to evaluate permissions: ${error?.stack ?? error}`);
         return response.status(500).send({ error: 'Smart Action: failed to evaluate permissions' });
@@ -472,12 +468,13 @@ class PermissionMiddlewareCreator {
     const linked = record?.[associationName];
     if (!linked) return null;
 
-    return Schemas.schemas[linkedCollectionName].primaryKeys.map((key) => linked[key]).join('|');
+    return packId(Schemas.schemas[linkedCollectionName].primaryKeys, linked);
   }
 
   /**
    * A has-one write both unlinks the record linked so far and links the new one, each restricted
-   * by the user's scope on the linked collection, iso agent-nodejs v2.
+   * by the user's scope on the linked collection. Unlike agent-nodejs v2, a record linked so far
+   * outside the scope stays linked and nothing is written, since the setter would unlink it.
    */
   hasOneInScope(associationName, linkedCollectionName) {
     return async (request, response, next) => {
