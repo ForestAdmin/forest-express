@@ -3,9 +3,8 @@ const { parameterize } = require('../utils/string');
 const Schemas = require('../generators/schemas');
 const QueryDeserializer = require('../deserializers/query');
 const RecordsGetter = require('../services/exposed/records-getter');
+const RecordGetter = require('../services/exposed/record-getter');
 const { default: UnprocessableError } = require('../utils/errors/unprocessable-error');
-const { default: ForbiddenError } = require('../utils/errors/forbidden-error');
-const { default: NotFoundError } = require('../utils/errors/not-found-error');
 const errorHandler = require('../services/exposed/error-handler');
 const RecordsCounter = require('../services/exposed/records-counter').default;
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
@@ -367,15 +366,10 @@ class PermissionMiddlewareCreator {
     ];
   }
 
-  async _areAllInScope(collectionName, ids, request) {
-    const { primaryKeys, isVirtual, fields } = Schemas.schemas[collectionName];
-    if (isVirtual) return true;
-
-    const distinctIds = [...new Set(ids)];
-    if (!distinctIds.length) return true;
-
-    const filters = buildIdsFilter(primaryKeys, distinctIds, fields);
-    if (!filters) return false;
+  async _countInScope(collectionName, ids, request) {
+    const { primaryKeys, fields } = Schemas.schemas[collectionName];
+    const filters = buildIdsFilter(primaryKeys, ids, fields);
+    if (!filters) return 0;
 
     const counter = new RecordsCounter(
       this.modelsManager.getModelByName(collectionName),
@@ -383,39 +377,141 @@ class PermissionMiddlewareCreator {
       { filters, timezone: timezoneOf(request) },
     );
 
-    return await counter.count() === distinctIds.length;
+    return counter.count();
+  }
+
+  // The ids, in their order, that name a record within the user's scope on the collection.
+  async _keepInScope(collectionName, ids, request) {
+    if (Schemas.schemas[collectionName].isVirtual) return ids;
+
+    const distinctIds = [...new Set(ids)];
+    if (!distinctIds.length) return [];
+    if (await this._countInScope(collectionName, distinctIds, request) === distinctIds.length) {
+      return ids;
+    }
+
+    const counts = await Promise.all(distinctIds
+      .map((id) => this._countInScope(collectionName, [id], request)));
+    const kept = new Set(distinctIds.filter((id, index) => counts[index] === 1));
+
+    return ids.filter((id) => kept.has(id));
   }
 
   /**
-   * Guards a write through a relationship of the record the URL names.
+   * Asserts the permissions a relationship write needs, iso agent-nodejs v2.
    *
-   * @param getRequirements (request) => {
-   *   edit: collections the role must edit, delete: collections the role must delete,
-   *   linked: { collectionName, ids } the records the body links, ids null when unreadable,
-   * }
+   * @param getRequirements (request) => ({ edit: collection names, delete: collection names })
    */
-  relationshipWrite(getRequirements) {
+  relationshipPermissions(getRequirements) {
     return async (request, response, next) => {
       try {
-        const { user, params: { recordId } } = request;
-        const { edit = [], delete: remove = [], linked = null } = getRequirements(request);
+        const { edit = [], delete: remove = [] } = getRequirements(request);
 
-        await Promise.all(edit.map((name) => this.authorizationService.assertCanEdit(user, name)));
-        await Promise.all(remove.map((name) => this.authorizationService
-          .assertCanDelete(user, name)));
-
-        if (!await this._areAllInScope(this.collectionName, [recordId], request)) {
-          throw new NotFoundError(`The ${this.collectionName} #${recordId} does not exist.`);
-        }
-
-        if (linked && (!Array.isArray(linked.ids)
-          || !await this._areAllInScope(linked.collectionName, linked.ids, request))) {
-          throw new ForbiddenError(`Some ${linked.collectionName} records are out of your scope.`);
-        }
+        await Promise.all([
+          ...edit.map((name) => this.authorizationService.assertCanEdit(request.user, name)),
+          ...remove.map((name) => this.authorizationService.assertCanDelete(request.user, name)),
+        ]);
 
         next();
       } catch (error) {
         next(error);
+      }
+    };
+  }
+
+  // A write on the record the URL names is restricted by its scope: outside it, nothing is written.
+  skipOutOfScopeRecord() {
+    return async (request, response, next) => {
+      try {
+        const { recordId } = request.params;
+        const kept = await this._keepInScope(this.collectionName, [recordId], request);
+
+        return kept.length ? next() : response.status(204).send();
+      } catch (error) {
+        return next(error);
+      }
+    };
+  }
+
+  /**
+   * Restricts a write to the linked records within the user's scope on their collection, iso
+   * agent-nodejs v2: the others are left as they are, and nothing is written when none is left.
+   *
+   * @param readIds (request) => the linked ids, or null when the route resolves them under scope
+   * @param writeIds (request, ids) => void, puts the kept ids back in the request
+   */
+  keepLinkedInScope(linkedCollectionName, { readIds, writeIds }) {
+    return async (request, response, next) => {
+      try {
+        const ids = readIds(request);
+        if (ids === null) return next();
+
+        const kept = await this._keepInScope(linkedCollectionName, ids, request);
+        if (!kept.length) return response.status(204).send();
+
+        writeIds(request, kept);
+        return next();
+      } catch (error) {
+        return next(error);
+      }
+    };
+  }
+
+  // The id of the record the has-one links to the record the URL names, read without the scope of
+  // the linked collection. Undefined when the record the URL names is outside its own scope.
+  async _hasOneLinkedId(associationName, linkedCollectionName, request) {
+    const getter = new RecordGetter(
+      this.modelsManager.getModelByName(this.collectionName),
+      request.user,
+      { timezone: timezoneOf(request) },
+    );
+
+    let record;
+    try {
+      record = await getter.get(request.params.recordId);
+    } catch (error) {
+      if (error?.status === 404) return undefined;
+      throw error;
+    }
+
+    const linked = record?.[associationName];
+    if (!linked) return null;
+
+    return Schemas.schemas[linkedCollectionName].primaryKeys.map((key) => linked[key]).join('|');
+  }
+
+  /**
+   * A has-one write both unlinks the record linked so far and links the new one, each restricted
+   * by the user's scope on the linked collection, iso agent-nodejs v2.
+   */
+  hasOneInScope(associationName, linkedCollectionName) {
+    return async (request, response, next) => {
+      try {
+        const newId = request.body?.data?.id ?? null;
+        const isVirtual = (name) => Schemas.schemas[name].isVirtual;
+
+        if (!isVirtual(this.collectionName) && !isVirtual(linkedCollectionName)) {
+          const linkedId = await this
+            ._hasOneLinkedId(associationName, linkedCollectionName, request);
+          // Undefined: the record linked so far cannot be read, so it cannot be told in scope.
+          if (linkedId === undefined) return response.status(204).send();
+
+          const unlinks = linkedId !== null && String(linkedId) !== String(newId);
+          const keepsLinked = unlinks
+            && !(await this._keepInScope(linkedCollectionName, [linkedId], request)).length;
+          if (keepsLinked) {
+            return response.status(204).send();
+          }
+        }
+
+        if (newId !== null
+          && !(await this._keepInScope(linkedCollectionName, [newId], request)).length) {
+          request.body = { ...request.body, data: null };
+        }
+
+        return next();
+      } catch (error) {
+        return next(error);
       }
     };
   }

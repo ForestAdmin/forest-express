@@ -190,14 +190,29 @@ module.exports = function Associations(app, model, Implementation, integrator, o
 
   const recordPermissions = new PermissionMiddlewareCreator(modelName);
 
-  function linkedIdsOfDissociation(body) {
-    if (Array.isArray(body?.data)) return body.data.map((record) => record?.id);
+  // The ids of the records a has-many write links, or null when the route resolves them itself.
+  function readLinkedIds(request) {
+    const { data } = request.body ?? {};
+    if (Array.isArray(data)) return data.map((record) => record?.id);
 
-    const attributes = new QueryDeserializer(body?.data?.attributes ?? {}).perform();
+    const attributes = new QueryDeserializer(data?.attributes ?? {}).perform();
     if (RecordsGetter.isExplicitIdSelection(attributes)) return attributes.ids;
 
     // A select-all is resolved by the related records list, which applies the scope.
-    return [];
+    return null;
+  }
+
+  // Handlers read the legacy shape, `data` listing the linked records.
+  function writeLinkedIds(request, ids) {
+    const { data } = request.body;
+    const kept = new Set(ids);
+
+    request.body = {
+      ...request.body,
+      data: Array.isArray(data)
+        ? data.filter((record) => kept.has(record?.id))
+        : ids.map((id) => ({ id })),
+    };
   }
 
   this.perform = () => {
@@ -205,9 +220,13 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     _.each(SchemaUtil.getHasManyAssociations(schema), (association) => {
       const relatedModelName = getAssociationField(association.field) || modelName;
       const permissionMiddlewareCreator = new PermissionMiddlewareCreator(relatedModelName);
-      const linkedIds = (ids) => (relatedModelName === modelName
-        ? null
-        : { collectionName: relatedModelName, ids });
+      // An embedded has-many has no related collection, so no scope of its own.
+      const keepLinkedInScope = getAssociationField(association.field)
+        ? permissionMiddlewareCreator.keepLinkedInScope(relatedModelName, {
+          readIds: readLinkedIds,
+          writeIds: writeLinkedIds,
+        })
+        : (request, response, next) => next();
 
       app.get(path.generate(`${modelName}/:recordId/relationships/${
         association.field}.csv`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), exportCSV);
@@ -222,31 +241,28 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       app.post(
         path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
         auth.ensureAuthenticated,
-        recordPermissions.relationshipWrite((request) => ({
-          edit: [relatedModelName],
-          linked: linkedIds(Array.isArray(request.body?.data)
-            ? request.body.data.map((record) => record?.id)
-            : null),
-        })),
+        recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
+        permissionMiddlewareCreator.segmentQuery(),
+        keepLinkedInScope,
         add,
       );
       // NOTICE: This route only works for embedded has many
       app.put(
         path.generate(`${modelName}/:recordId/relationships/${association.field}/:recordIndex`, opts),
         auth.ensureAuthenticated,
-        recordPermissions.relationshipWrite(() => ({ edit: [modelName] })),
+        recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
+        recordPermissions.skipOutOfScopeRecord(),
         updateEmbeddedDocument(association.field),
       );
       app.delete(
         path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.segmentQuery({ honorsSelection: true }),
-        recordPermissions.relationshipWrite((request) => ({
-          edit: [relatedModelName],
-          // Same reading of the flag as the dissociators, which delete on any non-empty value.
-          delete: request.query?.delete ? [relatedModelName] : [],
-          linked: linkedIds(linkedIdsOfDissociation(request.body)),
-        })),
+        // Same reading of the flag as the dissociators, which delete on any non-empty value.
+        recordPermissions.relationshipPermissions((request) => (request.query?.delete
+          ? { delete: [relatedModelName] }
+          : { edit: [relatedModelName] })),
+        keepLinkedInScope,
         remove,
       );
     });
@@ -255,20 +271,20 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     _.each(SchemaUtil.getBelongsToAssociations(schema), (association) => {
       const relatedModelName = getAssociationField(association.field);
       // A has-one link is written on the linked record, a belongs-to one on this record.
-      const requirements = association.relationship === 'HasOne'
-        ? (request) => {
-          const linked = request.body?.data;
-          return {
-            edit: [relatedModelName],
-            linked: { collectionName: relatedModelName, ids: linked ? [linked.id] : [] },
-          };
-        }
-        : () => ({ edit: [modelName] });
+      const guards = association.relationship === 'HasOne'
+        ? [
+          recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
+          recordPermissions.hasOneInScope(association.field, relatedModelName),
+        ]
+        : [
+          recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
+          recordPermissions.skipOutOfScopeRecord(),
+        ];
 
       app.put(
         path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
         auth.ensureAuthenticated,
-        recordPermissions.relationshipWrite(requirements),
+        ...guards,
         update,
       );
     });
