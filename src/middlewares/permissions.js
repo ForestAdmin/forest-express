@@ -5,6 +5,7 @@ const QueryDeserializer = require('../deserializers/query');
 const RecordsGetter = require('../services/exposed/records-getter');
 const RecordGetter = require('../services/exposed/record-getter');
 const { default: UnprocessableError } = require('../utils/errors/unprocessable-error');
+const { default: NotFoundError } = require('../utils/errors/not-found-error');
 const errorHandler = require('../services/exposed/error-handler');
 const RecordsCounter = require('../services/exposed/records-counter').default;
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
@@ -419,14 +420,15 @@ class PermissionMiddlewareCreator {
     };
   }
 
-  // A write on the record the URL names is restricted by its scope: outside it, nothing is written.
-  skipOutOfScopeRecord() {
+  // The record the URL names must be within the user's scope, as when reading it.
+  requireRecordInScope() {
     return async (request, response, next) => {
       try {
         const { recordId } = request.params;
         const kept = await this._keepInScope(this.collectionName, [recordId], request);
+        if (!kept.length) throw new NotFoundError(`The ${this.collectionName} #${recordId} does not exist.`);
 
-        return kept.length ? next() : response.status(204).send();
+        return next();
       } catch (error) {
         return next(error);
       }
@@ -457,22 +459,15 @@ class PermissionMiddlewareCreator {
     };
   }
 
-  // The id of the record the has-one links to the record the URL names, read without the scope of
-  // the linked collection. Undefined when the record the URL names is outside its own scope.
+  // The packed id of the record the has-one links to the record the URL names, or null, read
+  // without the scope of the linked collection.
   async _hasOneLinkedId(associationName, linkedCollectionName, request) {
     const getter = new RecordGetter(
       this.modelsManager.getModelByName(this.collectionName),
       request.user,
       { timezone: timezoneOf(request) },
     );
-
-    let record;
-    try {
-      record = await getter.get(request.params.recordId);
-    } catch (error) {
-      if (error?.status === 404) return undefined;
-      throw error;
-    }
+    const record = await getter.get(request.params.recordId);
 
     const linked = record?.[associationName];
     if (!linked) return null;
@@ -489,19 +484,19 @@ class PermissionMiddlewareCreator {
       try {
         const newId = request.body?.data?.id ?? null;
         const isVirtual = (name) => Schemas.schemas[name].isVirtual;
+        if (isVirtual(linkedCollectionName)) return next();
 
-        if (!isVirtual(this.collectionName) && !isVirtual(linkedCollectionName)) {
+        if (!isVirtual(this.collectionName)) {
           const linkedId = await this
             ._hasOneLinkedId(associationName, linkedCollectionName, request);
-          // Undefined: the record linked so far cannot be read, so it cannot be told in scope.
-          if (linkedId === undefined) return response.status(204).send();
-
-          const unlinks = linkedId !== null && String(linkedId) !== String(newId);
-          const keepsLinked = unlinks
-            && !(await this._keepInScope(linkedCollectionName, [linkedId], request)).length;
-          if (keepsLinked) {
+          if (linkedId !== null && String(linkedId) === String(newId)) {
             return response.status(204).send();
           }
+
+          // The record linked so far stays linked when outside the scope.
+          const keepsLinked = linkedId !== null
+            && !(await this._keepInScope(linkedCollectionName, [linkedId], request)).length;
+          if (keepsLinked) return response.status(204).send();
         }
 
         if (newId !== null

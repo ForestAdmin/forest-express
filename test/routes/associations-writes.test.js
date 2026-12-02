@@ -3,6 +3,7 @@ const Associations = require('../../src/routes/associations');
 const Schemas = require('../../src/generators/schemas');
 const auth = require('../../src/services/auth');
 const { default: ForbiddenError } = require('../../src/utils/errors/forbidden-error');
+const { default: NotFoundError } = require('../../src/utils/errors/not-found-error');
 
 jest.mock('../../src/deserializers/resource');
 
@@ -139,6 +140,8 @@ function setupAssociations({
       },
     })),
     ResourcesGetter: jest.fn((model, _opts, params, requester) => ({
+      perform: async () => [records[model.name]
+        .filter((record) => inScope[model.name].includes(record.id))],
       count: async () => {
         counts.push({ collection: model.name, filters: params.filters, user: requester });
         const { primaryKeys } = Schemas.schemas[model.name];
@@ -172,7 +175,14 @@ function setupAssociations({
   new Associations(app, models[0], Implementation, {}, {}).perform();
 
   return {
-    app, assertCanEdit, assertCanDelete, assertCanExecuteSegmentQuery, counts, gets, services,
+    app,
+    assertCanEdit,
+    assertCanDelete,
+    assertCanExecuteSegmentQuery,
+    counts,
+    gets,
+    services,
+    Implementation,
   };
 }
 
@@ -189,6 +199,9 @@ const request = ({
 // The body a has-many service received: the fifth argument of its constructor.
 const bodyOf = (service) => service.mock.calls[0][4];
 const countedCollections = (counts) => counts.map(({ collection }) => collection);
+const countOf = (collection, ids) => ({
+  collection, filters: JSON.stringify({ field: 'id', operator: 'in', value: ids }), user,
+});
 
 describe('routes > associations > writes', () => {
   describe('associate (has-many)', () => {
@@ -203,11 +216,10 @@ describe('routes > associations > writes', () => {
 
       expect(result).toStrictEqual(NO_CONTENT);
       expect(bodyOf(services.HasManyAssociator)).toStrictEqual(body);
-      expect(counts).toStrictEqual([{
-        collection: 'cars',
-        filters: JSON.stringify({ field: 'id', operator: 'in', value: ['7', '8'] }),
-        user,
-      }]);
+      expect(counts).toStrictEqual([
+        countOf('owners', ['42']),
+        countOf('cars', ['7', '8']),
+      ]);
     });
 
     it('answers 403 when the role cannot edit the associated collection', async () => {
@@ -236,7 +248,7 @@ describe('routes > associations > writes', () => {
       expect(services.HasManyAssociator).not.toHaveBeenCalled();
     });
 
-    it('does not restrict the write by the scope of the parent record', async () => {
+    it('answers 404 when the parent record is outside the scope', async () => {
       expect.assertions(2);
       const { app, services } = setupAssociations();
 
@@ -245,8 +257,24 @@ describe('routes > associations > writes', () => {
         request({ route, recordId: '43', body }),
       );
 
+      expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(services.HasManyAssociator).not.toHaveBeenCalled();
+    });
+
+    it('associates an embedded document without counting it', async () => {
+      expect.assertions(3);
+      const embeddedRoute = `${ownersPath}/addresses`;
+      const { app, services, counts } = setupAssociations();
+      const embedded = { data: [{ city: 'Paris' }] };
+
+      const result = await runRoute(
+        findRoute(app.post, embeddedRoute),
+        request({ route: embeddedRoute, body: embedded }),
+      );
+
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(services.HasManyAssociator).toHaveBeenCalledOnce();
+      expect(bodyOf(services.HasManyAssociator)).toStrictEqual(embedded);
+      expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
     it('associates only the records in scope', async () => {
@@ -285,8 +313,8 @@ describe('routes > associations > writes', () => {
         request({ route, body: { data: [{ id: '7' }, { id: '7' }] } }),
       );
 
-      expect(counts).toHaveLength(1);
-      expect(counts[0].filters).toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['7'] }));
+      expect(counts).toHaveLength(2);
+      expect(counts[1].filters).toBe(JSON.stringify({ field: 'id', operator: 'in', value: ['7'] }));
     });
 
     it('restricts a self-referencing relationship by the collection scope', async () => {
@@ -314,7 +342,7 @@ describe('routes > associations > writes', () => {
 
       expect(result).toStrictEqual(NO_CONTENT);
       expect(bodyOf(services.HasManyAssociator)).toStrictEqual({ data: [{ id: '9' }] });
-      expect(counts).toStrictEqual([]);
+      expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
   });
 
@@ -346,17 +374,19 @@ describe('routes > associations > writes', () => {
       expect(services.HasManyDissociator).not.toHaveBeenCalled();
     });
 
-    it('does not restrict the write by the scope of the parent record', async () => {
+    it.each([undefined, 'true'])('answers 404 when the parent record is outside the scope (delete=%s)', async (deleteFlag) => {
       expect.assertions(2);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(
         findRoute(app.delete, route),
-        request({ route, recordId: '43', body: idsBody }),
+        request({
+          route, recordId: '43', query: { delete: deleteFlag }, body: idsBody,
+        }),
       );
 
-      expect(result).toStrictEqual(NO_CONTENT);
-      expect(services.HasManyDissociator).toHaveBeenCalledOnce();
+      expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(services.HasManyDissociator).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -386,15 +416,15 @@ describe('routes > associations > writes', () => {
     });
 
     it('leaves a select-all to the scoped related list', async () => {
-      expect.assertions(2);
-      const { app, counts } = setupAssociations();
+      expect.assertions(3);
+      const { app, services, counts } = setupAssociations();
       const body = { data: { attributes: { all_records: true } } };
-      const selectAll = request({ route, body });
 
-      await runRoute(findRoute(app.delete, route), selectAll);
+      const result = await runRoute(findRoute(app.delete, route), request({ route, body }));
 
-      expect(counts).toStrictEqual([]);
-      expect(selectAll.body).toBe(body);
+      expect(result).toStrictEqual(NO_CONTENT);
+      expect(countedCollections(counts)).toStrictEqual(['owners']);
+      expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }, { id: '8' }] });
     });
 
     describe('with delete', () => {
@@ -455,11 +485,10 @@ describe('routes > associations > writes', () => {
 
       expect(result).toStrictEqual(NO_CONTENT);
       expect(services.BelongsToUpdater).toHaveBeenCalledOnce();
-      expect(counts).toStrictEqual([{
-        collection: 'owners',
-        filters: JSON.stringify({ field: 'id', operator: 'in', value: ['42'] }),
-        user,
-      }]);
+      expect(counts).toStrictEqual([
+        countOf('owners', ['42']),
+        countOf('companies', ['3']),
+      ]);
     });
 
     it('answers 403 when the role cannot edit the record collection', async () => {
@@ -476,7 +505,7 @@ describe('routes > associations > writes', () => {
       expect(services.BelongsToUpdater).not.toHaveBeenCalled();
     });
 
-    it('writes nothing when the record is outside the scope', async () => {
+    it('answers 404 when the record is outside the scope', async () => {
       expect.assertions(2);
       const { app, services } = setupAssociations();
 
@@ -485,8 +514,35 @@ describe('routes > associations > writes', () => {
         request({ route, recordId: '43', body: { data: { id: '3' } } }),
       );
 
+      expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the linked record is outside its scope', async () => {
+      expect.assertions(2);
+      const { app, services } = setupAssociations({ inScope: { ...defaultScope, companies: [] } });
+
+      const result = await runRoute(
+        findRoute(app.put, route),
+        request({ route, body: { data: { id: '3' } } }),
+      );
+
       expect(result).toStrictEqual(NO_CONTENT);
       expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+    });
+
+    it('unlinks without counting a linked record', async () => {
+      expect.assertions(3);
+      const { app, services, counts } = setupAssociations({
+        inScope: { ...defaultScope, companies: [] },
+      });
+
+      const unlink = request({ route, body: { data: null } });
+      const result = await runRoute(findRoute(app.put, route), unlink);
+
+      expect(result).toStrictEqual(NO_CONTENT);
+      expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: null });
+      expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
     it('counts the packed id of a composite key on each key', async () => {
@@ -494,7 +550,7 @@ describe('routes > associations > writes', () => {
       const { app, counts } = setupAssociations({
         ownersSchema: { primaryKeys: ['id', 'region'] },
         records: { ...defaultRecords, owners: [{ id: '42', region: 'eu' }] },
-        inScope: { owners: ['42|eu'] },
+        inScope: { ...defaultScope, owners: ['42|eu'] },
       });
 
       const result = await runRoute(
@@ -557,17 +613,14 @@ describe('routes > associations > writes', () => {
         expect(gets).toStrictEqual([{ collection: 'owners', recordId: '42', user }]);
       });
 
-      it('relinks the record linked so far even outside the scope', async () => {
+      it('writes nothing when relinking the record linked so far, even outside the scope', async () => {
         expect.assertions(2);
-        const { app, services } = setupAssociations({
-          records: linkedTo({ 6: '42' }),
-          inScope: { ...defaultScope, passports: ['5', '6', '10'] },
-        });
+        const { app, services } = setupAssociations({ records: linkedTo({ 6: '42' }) });
 
         const result = await runRoute(findRoute(app.put, hasOneRoute), link('6'));
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(services.BelongsToUpdater).toHaveBeenCalledOnce();
+        expect(services.BelongsToUpdater).not.toHaveBeenCalled();
       });
 
       it('only unlinks the record linked so far when the new one is outside the scope', async () => {
@@ -593,7 +646,7 @@ describe('routes > associations > writes', () => {
         expect(services.BelongsToUpdater).not.toHaveBeenCalled();
       });
 
-      it('writes nothing when the record linked so far cannot be read', async () => {
+      it('answers 404 when the parent record is outside the scope', async () => {
         expect.assertions(2);
         const { app, services } = setupAssociations({ records: linkedTo({}) });
 
@@ -602,7 +655,21 @@ describe('routes > associations > writes', () => {
           request({ route: hasOneRoute, recordId: '43', body: { data: { id: '5' } } }),
         );
 
-        expect(result).toStrictEqual(NO_CONTENT);
+        expect(result.error).toBeInstanceOf(NotFoundError);
+        expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+      });
+
+      it('passes on a failure to read the record linked so far', async () => {
+        expect.assertions(2);
+        const failure = new Error('connection lost');
+        const { app, services, Implementation } = setupAssociations({ records: linkedTo({}) });
+        Implementation.ResourceGetter.mockImplementation(() => ({
+          perform: () => Promise.reject(failure),
+        }));
+
+        const result = await runRoute(findRoute(app.put, hasOneRoute), link('5'));
+
+        expect(result.error).toBe(failure);
         expect(services.BelongsToUpdater).not.toHaveBeenCalled();
       });
     });
@@ -636,13 +703,13 @@ describe('routes > associations > writes', () => {
       expect(services.EmbeddedDocumentUpdater).not.toHaveBeenCalled();
     });
 
-    it('writes nothing when the record is outside the scope', async () => {
+    it('answers 404 when the record is outside the scope', async () => {
       expect.assertions(2);
       const { app, services } = setupAssociations();
 
       const result = await runRoute(findRoute(app.put, route), update('43'));
 
-      expect(result).toStrictEqual(NO_CONTENT);
+      expect(result.error).toBeInstanceOf(NotFoundError);
       expect(services.EmbeddedDocumentUpdater).not.toHaveBeenCalled();
     });
 

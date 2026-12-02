@@ -243,6 +243,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         auth.ensureAuthenticated,
         recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
         permissionMiddlewareCreator.segmentQuery(),
+        recordPermissions.requireRecordInScope(),
         keepLinkedInScope,
         add,
       );
@@ -251,7 +252,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         path.generate(`${modelName}/:recordId/relationships/${association.field}/:recordIndex`, opts),
         auth.ensureAuthenticated,
         recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
-        recordPermissions.skipOutOfScopeRecord(),
+        recordPermissions.requireRecordInScope(),
         updateEmbeddedDocument(association.field),
       );
       app.delete(
@@ -262,6 +263,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         recordPermissions.relationshipPermissions((request) => (request.query?.delete
           ? { delete: [relatedModelName] }
           : { edit: [relatedModelName] })),
+        recordPermissions.requireRecordInScope(),
         keepLinkedInScope,
         remove,
       );
@@ -274,11 +276,17 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       const guards = association.relationship === 'HasOne'
         ? [
           recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
+          recordPermissions.requireRecordInScope(),
           recordPermissions.hasOneInScope(association.field, relatedModelName),
         ]
         : [
           recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
-          recordPermissions.skipOutOfScopeRecord(),
+          recordPermissions.requireRecordInScope(),
+          // Unlinking names no record, so only a new link is restricted by the linked scope.
+          recordPermissions.keepLinkedInScope(relatedModelName, {
+            readIds: (request) => (request.body?.data ? [request.body.data.id] : null),
+            writeIds: () => {},
+          }),
         ];
 
       app.put(
