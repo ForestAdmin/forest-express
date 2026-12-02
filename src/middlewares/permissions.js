@@ -4,6 +4,8 @@ const Schemas = require('../generators/schemas');
 const QueryDeserializer = require('../deserializers/query');
 const RecordsGetter = require('../services/exposed/records-getter');
 const { default: UnprocessableError } = require('../utils/errors/unprocessable-error');
+const { default: ForbiddenError } = require('../utils/errors/forbidden-error');
+const { default: NotFoundError } = require('../utils/errors/not-found-error');
 const errorHandler = require('../services/exposed/error-handler');
 const RecordsCounter = require('../services/exposed/records-counter').default;
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
@@ -363,6 +365,59 @@ class PermissionMiddlewareCreator {
       this._ensureRecordIdsInScope(action),
       errorHandler({ logger: this.logger }),
     ];
+  }
+
+  async _areAllInScope(collectionName, ids, request) {
+    const { primaryKeys, isVirtual, fields } = Schemas.schemas[collectionName];
+    if (isVirtual) return true;
+
+    const distinctIds = [...new Set(ids)];
+    if (!distinctIds.length) return true;
+
+    const filters = buildIdsFilter(primaryKeys, distinctIds, fields);
+    if (!filters) return false;
+
+    const counter = new RecordsCounter(
+      this.modelsManager.getModelByName(collectionName),
+      request.user,
+      { filters, timezone: timezoneOf(request) },
+    );
+
+    return await counter.count() === distinctIds.length;
+  }
+
+  /**
+   * Guards a write through a relationship of the record the URL names.
+   *
+   * @param getRequirements (request) => {
+   *   edit: collections the role must edit, delete: collections the role must delete,
+   *   linked: { collectionName, ids } the records the body links, ids null when unreadable,
+   * }
+   */
+  relationshipWrite(getRequirements) {
+    return async (request, response, next) => {
+      try {
+        const { user, params: { recordId } } = request;
+        const { edit = [], delete: remove = [], linked = null } = getRequirements(request);
+
+        await Promise.all(edit.map((name) => this.authorizationService.assertCanEdit(user, name)));
+        await Promise.all(remove.map((name) => this.authorizationService
+          .assertCanDelete(user, name)));
+
+        if (!await this._areAllInScope(this.collectionName, [recordId], request)) {
+          throw new NotFoundError(`The ${this.collectionName} #${recordId} does not exist.`);
+        }
+
+        if (linked && (!Array.isArray(linked.ids)
+          || !await this._areAllInScope(linked.collectionName, linked.ids, request))) {
+          throw new ForbiddenError(`Some ${linked.collectionName} records are out of your scope.`);
+        }
+
+        next();
+      } catch (error) {
+        next(error);
+      }
+    };
   }
 
   stats() {

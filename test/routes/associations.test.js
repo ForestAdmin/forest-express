@@ -90,10 +90,10 @@ describe('routes > associations', () => {
       expect(findRoute(app.get, `${relatedPath}.csv`)).toHaveLength(4);
       expect(findRoute(app.get, relatedPath)).toHaveLength(4);
       expect(findRoute(app.get, `${relatedPath}/count`)).toHaveLength(4);
-      expect(findRoute(app.delete, relatedPath)).toHaveLength(4);
+      expect(findRoute(app.delete, relatedPath)).toHaveLength(5);
       expect(app.delete).toHaveBeenCalledTimes(1);
-      expect(findRoute(app.post, relatedPath)).toHaveLength(3);
-      expect(findRoute(app.put, `${relatedPath}/:recordIndex`)).toHaveLength(3);
+      expect(findRoute(app.post, relatedPath)).toHaveLength(4);
+      expect(findRoute(app.put, `${relatedPath}/:recordIndex`)).toHaveLength(4);
       expect(typeof findRoute(app.get, relatedPath)[2]).toBe('function');
     });
 

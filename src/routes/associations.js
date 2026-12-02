@@ -11,6 +11,7 @@ const ResourceDeserializer = require('../deserializers/resource');
 const ParamsFieldsDeserializer = require('../deserializers/params-fields');
 const RecordsGetter = require('../services/exposed/records-getter');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
+const QueryDeserializer = require('../deserializers/query');
 
 module.exports = function Associations(app, model, Implementation, integrator, opts) {
   const { modelsManager } = inject();
@@ -187,11 +188,26 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         .catch(next);
   }
 
+  const recordPermissions = new PermissionMiddlewareCreator(modelName);
+
+  function linkedIdsOfDissociation(body) {
+    if (Array.isArray(body?.data)) return body.data.map((record) => record?.id);
+
+    const attributes = new QueryDeserializer(body?.data?.attributes ?? {}).perform();
+    if (RecordsGetter.isExplicitIdSelection(attributes)) return attributes.ids;
+
+    // A select-all is resolved by the related records list, which applies the scope.
+    return [];
+  }
+
   this.perform = () => {
     // NOTICE: HasMany associations routes
     _.each(SchemaUtil.getHasManyAssociations(schema), (association) => {
       const relatedModelName = getAssociationField(association.field) || modelName;
       const permissionMiddlewareCreator = new PermissionMiddlewareCreator(relatedModelName);
+      const linkedIds = (ids) => (relatedModelName === modelName
+        ? null
+        : { collectionName: relatedModelName, ids });
 
       app.get(path.generate(`${modelName}/:recordId/relationships/${
         association.field}.csv`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), exportCSV);
@@ -203,26 +219,58 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         permissionMiddlewareCreator.segmentQuery(),
         count,
       );
-      app.post(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}`, opts), auth.ensureAuthenticated, add);
+      app.post(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
+        auth.ensureAuthenticated,
+        recordPermissions.relationshipWrite((request) => ({
+          edit: [relatedModelName],
+          linked: linkedIds(Array.isArray(request.body?.data)
+            ? request.body.data.map((record) => record?.id)
+            : null),
+        })),
+        add,
+      );
       // NOTICE: This route only works for embedded has many
       app.put(
         path.generate(`${modelName}/:recordId/relationships/${association.field}/:recordIndex`, opts),
         auth.ensureAuthenticated,
+        recordPermissions.relationshipWrite(() => ({ edit: [modelName] })),
         updateEmbeddedDocument(association.field),
       );
       app.delete(
         path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.segmentQuery({ honorsSelection: true }),
+        recordPermissions.relationshipWrite((request) => ({
+          edit: [relatedModelName],
+          // Same reading of the flag as the dissociators, which delete on any non-empty value.
+          delete: request.query?.delete ? [relatedModelName] : [],
+          linked: linkedIds(linkedIdsOfDissociation(request.body)),
+        })),
         remove,
       );
     });
 
     // NOTICE: belongsTo associations routes
     _.each(SchemaUtil.getBelongsToAssociations(schema), (association) => {
-      app.put(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}`, opts), auth.ensureAuthenticated, update);
+      const relatedModelName = getAssociationField(association.field);
+      // A has-one link is written on the linked record, a belongs-to one on this record.
+      const requirements = association.relationship === 'HasOne'
+        ? (request) => {
+          const linked = request.body?.data;
+          return {
+            edit: [relatedModelName],
+            linked: { collectionName: relatedModelName, ids: linked ? [linked.id] : [] },
+          };
+        }
+        : () => ({ edit: [modelName] });
+
+      app.put(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
+        auth.ensureAuthenticated,
+        recordPermissions.relationshipWrite(requirements),
+        update,
+      );
     });
   };
 };
