@@ -65,6 +65,12 @@ function buildIdsFilter(primaryKeys, ids, fields = []) {
   });
 }
 
+// A smart collection, or one the agent does not expose, has no scope to restrict a write by.
+function hasNoScope(collectionName) {
+  const schema = Schemas.schemas[collectionName];
+  return !schema || schema.isVirtual;
+}
+
 class PermissionMiddlewareCreator {
   constructor(collectionName) {
     this.collectionName = collectionName;
@@ -379,9 +385,12 @@ class PermissionMiddlewareCreator {
 
   // The ids, in their order, that name a record within the user's scope on the collection.
   async _keepInScope(collectionName, ids, request) {
-    if (Schemas.schemas[collectionName].isVirtual) return ids;
+    if (hasNoScope(collectionName)) return ids;
 
-    const kept = new Set(await this._inScopeIds(collectionName, [...new Set(ids)], request));
+    // An id no record can have is left out, so it does not take the others down with it.
+    const { primaryKeys, fields } = Schemas.schemas[collectionName];
+    const countable = [...new Set(ids)].filter((id) => buildIdsFilter(primaryKeys, [id], fields));
+    const kept = new Set(await this._inScopeIds(collectionName, countable, request));
 
     return ids.filter((id) => kept.has(id));
   }
@@ -488,10 +497,9 @@ class PermissionMiddlewareCreator {
     return async (request, response, next) => {
       try {
         const newId = request.body?.data?.id ?? null;
-        const isVirtual = (name) => Schemas.schemas[name].isVirtual;
-        if (isVirtual(linkedCollectionName)) return next();
+        if (hasNoScope(linkedCollectionName)) return next();
 
-        if (!isVirtual(this.collectionName)) {
+        if (!hasNoScope(this.collectionName)) {
           const linkedId = await this
             ._hasOneLinkedId(associationName, linkedCollectionName, request);
           if (linkedId !== null && String(linkedId) === String(newId)) {

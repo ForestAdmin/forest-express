@@ -134,31 +134,34 @@ module.exports = function Associations(app, model, Implementation, integrator, o
   }
 
   async function remove(request, response, next) {
-    const { params, associationModel } = getContext(request);
-    const { data } = request.body ?? {};
+    try {
+      const { params, associationModel } = getContext(request);
+      const { data } = request.body ?? {};
 
-    // The HasManyDissociator reads the legacy shape, `data` listing the records.
-    let body;
-    if (Array.isArray(data)) {
-      body = request.body;
-    } else if (data?.attributes) {
-      const ids = readLinkedIds(request)
-        ?? await new RecordsGetter(associationModel, request.user, request.query)
-          .getIdsFromRequest(request);
+      // The HasManyDissociator reads the legacy shape, `data` listing the records.
+      let body;
+      if (Array.isArray(data)) {
+        body = request.body;
+      } else if (data?.attributes) {
+        const ids = readLinkedIds(request)
+          ?? await new RecordsGetter(associationModel, request.user, request.query)
+            .getIdsFromRequest(request);
 
-      body = { data: ids.map((id) => ({ id })) };
+        body = { data: ids.map((id) => ({ id })) };
+      }
+
+      await new Implementation.HasManyDissociator(
+        model,
+        associationModel,
+        opts,
+        params,
+        body,
+      ).perform();
+
+      return response.status(204).send();
+    } catch (error) {
+      return next(error);
     }
-
-    return new Implementation.HasManyDissociator(
-      model,
-      associationModel,
-      opts,
-      params,
-      body,
-    )
-      .perform()
-      .then(() => { response.status(204).send(); })
-      .catch(next);
   }
 
   function update(request, response, next) {

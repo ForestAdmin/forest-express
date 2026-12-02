@@ -74,6 +74,7 @@ function setupAssociations({
   ownersSchema = {},
   passportsSchema = {},
   virtual = [],
+  excluded = [],
 } = {}) {
   const schema = (name, extra = {}) => ({
     name, primaryKeys: ['id'], fields: [{ field: 'id', type: 'Number' }], isVirtual: virtual.includes(name), ...extra,
@@ -101,8 +102,11 @@ function setupAssociations({
     companies: schema('companies'),
     passports: schema('passports', passportsSchema),
   };
+  excluded.forEach((name) => delete Schemas.schemas[name]);
 
-  const models = ['owners', 'cars', 'companies', 'passports'].map((name) => ({ name }));
+  const models = ['owners', 'cars', 'companies', 'passports']
+    .filter((name) => !excluded.includes(name))
+    .map((name) => ({ name }));
   const modelsManager = {
     getModels: () => models,
     getModelByName: (name) => models.find((model) => model.name === name),
@@ -351,6 +355,23 @@ describe('routes > associations > writes', () => {
       expect(services.HasManyAssociator).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a missing id', { type: 'cars' }],
+      ['a non-numeric id on a numeric key', { id: 'abc' }],
+    ])('associates the records in scope beside %s', async (_label, malformed) => {
+      expect.assertions(3);
+      const { app, services, counts } = setupAssociations();
+
+      const result = await runRoute(
+        findRoute(app.post, route),
+        request({ route, body: { data: [{ id: '7' }, malformed] } }),
+      );
+
+      expect(result).toStrictEqual(NO_CONTENT);
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }] }));
+      expect(counts[1]).toStrictEqual(countOf('cars', ['7']));
+    });
+
     it('counts a repeated id once', async () => {
       expect.assertions(2);
       const { app, counts } = setupAssociations();
@@ -475,6 +496,20 @@ describe('routes > associations > writes', () => {
       expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
     });
 
+    it('passes on a failure the dissociation throws', async () => {
+      expect.assertions(1);
+      const failure = new TypeError('data is undefined');
+      const { app, services } = setupAssociations();
+      services.HasManyDissociator.mockImplementation(() => ({ perform: () => { throw failure; } }));
+
+      const result = await runRoute(
+        findRoute(app.delete, route),
+        request({ route, body: { data: { id: '7' } } }),
+      );
+
+      expect(result).toStrictEqual({ error: failure });
+    });
+
     describe('with delete', () => {
       it('deletes with delete on the associated collection, without edit', async () => {
         expect.assertions(3);
@@ -578,6 +613,26 @@ describe('routes > associations > writes', () => {
 
       expect(result).toStrictEqual(NO_CONTENT);
       expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+    });
+
+    it('links a record of a collection Forest does not expose without counting it', async () => {
+      expect.assertions(3);
+      const { app, services, counts } = setupAssociations({ excluded: ['companies'] });
+
+      const result = await runRoute(
+        findRoute(app.put, route),
+        request({ route, body: { data: { id: '3' } } }),
+      );
+
+      expect(result).toStrictEqual(NO_CONTENT);
+      expect(services.BelongsToUpdater).toHaveBeenCalledWith(
+        { name: 'owners' },
+        undefined,
+        {},
+        expect.objectContaining({ recordId: '42', associationName: 'company' }),
+        { data: { id: '3' } },
+      );
+      expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
     it('unlinks without counting a linked record', async () => {
