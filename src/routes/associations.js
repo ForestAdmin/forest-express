@@ -99,6 +99,18 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       .catch(next);
   }
 
+  // The ids of the records a has-many write links, or null when the route resolves them itself.
+  function readLinkedIds(request) {
+    const { data } = request.body ?? {};
+    if (Array.isArray(data)) return data.map((record) => record?.id);
+
+    const attributes = new QueryDeserializer(data?.attributes ?? {}).perform();
+    if (RecordsGetter.isExplicitIdSelection(attributes)) return attributes.ids;
+
+    // A select-all is resolved by the related records list, which applies the scope.
+    return null;
+  }
+
   function add(request, response, next) {
     const params = _.extend(request.params, getAssociation(request));
     const data = request.body;
@@ -123,22 +135,16 @@ module.exports = function Associations(app, model, Implementation, integrator, o
 
   async function remove(request, response, next) {
     const { params, associationModel } = getContext(request);
+    const { data } = request.body ?? {};
 
+    // The HasManyDissociator reads the legacy shape, `data` listing the records.
     let body;
-    // NOTICE: There are three ways to receive request data from frontend:
-    //         - Legacy: `{ body: { data: [ { id: 1, … }, { id: 2, … }, … ]} }`.
-    //         - IDs (select some)
-    //         - Or query params (select all).
-    //
-    //         The HasManyDissociator currently accepts a `data` parameter that has to be formatted
-    //         as the legacy one.
-    const hasBodyAttributes = request.body && request.body.data && request.body.data.attributes;
-    const isLegacyRequest = request.body && request.body.data && Array.isArray(request.body.data);
-    if (!hasBodyAttributes && isLegacyRequest) {
+    if (Array.isArray(data)) {
       body = request.body;
-    } else if (hasBodyAttributes) {
-      const getter = new RecordsGetter(associationModel, request.user, request.query);
-      const ids = await getter.getIdsFromRequest(request);
+    } else if (data?.attributes) {
+      const ids = readLinkedIds(request)
+        ?? await new RecordsGetter(associationModel, request.user, request.query)
+          .getIdsFromRequest(request);
 
       body = { data: ids.map((id) => ({ id })) };
     }
@@ -189,18 +195,6 @@ module.exports = function Associations(app, model, Implementation, integrator, o
   }
 
   const recordPermissions = new PermissionMiddlewareCreator(modelName);
-
-  // The ids of the records a has-many write links, or null when the route resolves them itself.
-  function readLinkedIds(request) {
-    const { data } = request.body ?? {};
-    if (Array.isArray(data)) return data.map((record) => record?.id);
-
-    const attributes = new QueryDeserializer(data?.attributes ?? {}).perform();
-    if (RecordsGetter.isExplicitIdSelection(attributes)) return attributes.ids;
-
-    // A select-all is resolved by the related records list, which applies the scope.
-    return null;
-  }
 
   // Handlers read the legacy shape, `data` listing the linked records.
   function writeLinkedIds(request, ids) {

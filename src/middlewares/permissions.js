@@ -381,17 +381,25 @@ class PermissionMiddlewareCreator {
   async _keepInScope(collectionName, ids, request) {
     if (Schemas.schemas[collectionName].isVirtual) return ids;
 
-    const distinctIds = [...new Set(ids)];
-    if (!distinctIds.length) return [];
-    if (await this._countInScope(collectionName, distinctIds, request) === distinctIds.length) {
-      return ids;
-    }
-
-    const counts = await Promise.all(distinctIds
-      .map((id) => this._countInScope(collectionName, [id], request)));
-    const kept = new Set(distinctIds.filter((id, index) => counts[index] === 1));
+    const kept = new Set(await this._inScopeIds(collectionName, [...new Set(ids)], request));
 
     return ids.filter((id) => kept.has(id));
+  }
+
+  // Halves a batch whose count falls short, one count at a time, so a few ids outside the scope
+  // cost a few counts whatever the size of the batch.
+  async _inScopeIds(collectionName, distinctIds, request) {
+    if (!distinctIds.length) return [];
+
+    const count = await this._countInScope(collectionName, distinctIds, request);
+    if (count === distinctIds.length) return distinctIds;
+    if (count === 0 || distinctIds.length === 1) return [];
+
+    const middle = Math.ceil(distinctIds.length / 2);
+    const head = await this._inScopeIds(collectionName, distinctIds.slice(0, middle), request);
+    const tail = await this._inScopeIds(collectionName, distinctIds.slice(middle), request);
+
+    return [...head, ...tail];
   }
 
   /**

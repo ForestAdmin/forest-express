@@ -72,6 +72,7 @@ function setupAssociations({
   records = defaultRecords,
   inScope = defaultScope,
   ownersSchema = {},
+  passportsSchema = {},
   virtual = [],
 } = {}) {
   const schema = (name, extra = {}) => ({
@@ -98,7 +99,7 @@ function setupAssociations({
     }),
     cars: schema('cars'),
     companies: schema('companies'),
-    passports: schema('passports'),
+    passports: schema('passports', passportsSchema),
   };
 
   const models = ['owners', 'cars', 'companies', 'passports'].map((name) => ({ name }));
@@ -150,7 +151,7 @@ function setupAssociations({
         return records[model.name]
           .filter((record) => matches(record, condition))
           .filter((record) => inScope[model.name]
-            .includes(primaryKeys.map((key) => record[key]).join('|')))
+            .includes(primaryKeys.map((key) => record[key] ?? 'null').join('|')))
           .length;
       },
     })),
@@ -196,8 +197,17 @@ const request = ({
   user,
 });
 
-// The body a has-many service received: the fifth argument of its constructor.
-const bodyOf = (service) => service.mock.calls[0][4];
+const relatedOf = {
+  cars: 'cars', addresses: null, sponsors: 'owners', company: 'companies', passport: 'passports',
+};
+// The arguments a relationship service is built with, for a write on owner 42.
+const writeOf = (associationName, body) => [
+  { name: 'owners' },
+  relatedOf[associationName] ? { name: relatedOf[associationName] } : undefined,
+  {},
+  expect.objectContaining({ recordId: '42', associationName }),
+  body,
+];
 const countedCollections = (counts) => counts.map(({ collection }) => collection);
 const countOf = (collection, ids) => ({
   collection, filters: JSON.stringify({ field: 'id', operator: 'in', value: ids }), user,
@@ -215,7 +225,7 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.post, route), request({ route, body }));
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyAssociator)).toStrictEqual(body);
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('cars', body));
       expect(counts).toStrictEqual([
         countOf('owners', ['42']),
         countOf('cars', ['7', '8']),
@@ -278,6 +288,25 @@ describe('routes > associations > writes', () => {
       expect(services.HasManyAssociator).not.toHaveBeenCalled();
     });
 
+    it('counts once per half of a batch to find the records outside the scope', async () => {
+      expect.assertions(2);
+      const ids = ['1', '2', '3', '4', '5', '6', '7', '8'];
+      const { app, services, counts } = setupAssociations({
+        records: { ...defaultRecords, cars: ids.map((id) => ({ id })) },
+        inScope: { ...defaultScope, cars: ids.slice(0, 7) },
+      });
+
+      await runRoute(
+        findRoute(app.post, route),
+        request({ route, body: { data: ids.map((id) => ({ id })) } }),
+      );
+
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('cars', {
+        data: ids.slice(0, 7).map((id) => ({ id })),
+      }));
+      expect(countedCollections(counts).filter((name) => name === 'cars')).toHaveLength(7);
+    });
+
     it('associates an embedded document without counting it', async () => {
       expect.assertions(3);
       const embeddedRoute = `${ownersPath}/addresses`;
@@ -290,7 +319,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyAssociator)).toStrictEqual(embedded);
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('addresses', embedded));
       expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
@@ -304,7 +333,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyAssociator)).toStrictEqual({ data: [{ id: '7', type: 'cars' }] });
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7', type: 'cars' }] }));
     });
 
     it.each([
@@ -346,7 +375,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyAssociator)).toStrictEqual({ data: [{ id: '42' }] });
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('sponsors', { data: [{ id: '42' }] }));
     });
 
     it('counts no record of a smart collection', async () => {
@@ -359,7 +388,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyAssociator)).toStrictEqual({ data: [{ id: '9' }] });
+      expect(services.HasManyAssociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '9' }] }));
       expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
   });
@@ -376,7 +405,7 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.delete, route), dissociate);
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }, { id: '8' }] });
+      expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
       expect(assertCanDelete).not.toHaveBeenCalled();
     });
 
@@ -418,7 +447,7 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.delete, route), request({ route, body }));
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: kept });
+      expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: kept }));
     });
 
     it('writes nothing when every record is outside the scope', async () => {
@@ -443,7 +472,7 @@ describe('routes > associations > writes', () => {
 
       expect(result).toStrictEqual(NO_CONTENT);
       expect(countedCollections(counts)).toStrictEqual(['owners']);
-      expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }, { id: '8' }] });
+      expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
     });
 
     describe('with delete', () => {
@@ -457,7 +486,7 @@ describe('routes > associations > writes', () => {
         );
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }, { id: '8' }] });
+        expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
         expect(assertCanEdit).not.toHaveBeenCalled();
       });
 
@@ -485,7 +514,7 @@ describe('routes > associations > writes', () => {
         );
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.HasManyDissociator)).toStrictEqual({ data: [{ id: '7' }] });
+        expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }] }));
       });
     });
   });
@@ -503,7 +532,7 @@ describe('routes > associations > writes', () => {
       );
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '3', type: 'companies' } });
+      expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('company', { data: { id: '3', type: 'companies' } }));
       expect(counts).toStrictEqual([
         countOf('owners', ['42']),
         countOf('companies', ['3']),
@@ -561,7 +590,7 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.put, route), unlink);
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: null });
+      expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('company', { data: null }));
       expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
 
@@ -619,7 +648,7 @@ describe('routes > associations > writes', () => {
         const result = await runRoute(findRoute(app.put, hasOneRoute), link('5'));
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '5' } });
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: { id: '5' } }));
       });
 
       it('replaces a linked record in scope', async () => {
@@ -629,8 +658,48 @@ describe('routes > associations > writes', () => {
         const result = await runRoute(findRoute(app.put, hasOneRoute), link('5'));
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '5' } });
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: { id: '5' } }));
         expect(gets).toStrictEqual([{ collection: 'owners', recordId: '42', user }]);
+      });
+
+      it('unlinks a record in scope', async () => {
+        expect.assertions(2);
+        const { app, services } = setupAssociations({ records: linkedTo({ 10: '42' }) });
+
+        const result = await runRoute(findRoute(app.put, hasOneRoute), link(null));
+
+        expect(result).toStrictEqual(NO_CONTENT);
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: null }));
+      });
+
+      it('counts the record linked so far on each part of a composite key', async () => {
+        expect.assertions(3);
+        const { app, services, counts } = setupAssociations({
+          passportsSchema: {
+            primaryKeys: ['id', 'kind'],
+            fields: [{ field: 'id', type: 'Number' }, { field: 'kind', type: 'String' }],
+          },
+          records: {
+            ...defaultRecords,
+            passports: [{ id: '5', kind: 'eu', owner: null }, { id: '10', kind: null, owner: '42' }],
+          },
+          inScope: { ...defaultScope, passports: ['5|eu', '10|null'] },
+        });
+
+        const result = await runRoute(findRoute(app.put, hasOneRoute), link('5|eu'));
+
+        expect(result).toStrictEqual(NO_CONTENT);
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: { id: '5|eu' } }));
+        expect(counts[1].filters).toBe(JSON.stringify({
+          aggregator: 'or',
+          conditions: [{
+            aggregator: 'and',
+            conditions: [
+              { field: 'id', operator: 'equal', value: '10' },
+              { field: 'kind', operator: 'equal', value: null },
+            ],
+          }],
+        }));
       });
 
       it('writes nothing when relinking the record linked so far, even outside the scope', async () => {
@@ -650,7 +719,7 @@ describe('routes > associations > writes', () => {
         const result = await runRoute(findRoute(app.put, hasOneRoute), link('6'));
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: null });
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: null }));
       });
 
       it.each([
@@ -691,7 +760,7 @@ describe('routes > associations > writes', () => {
         const result = await runRoute(findRoute(app.put, hasOneRoute), link('6'));
 
         expect(result).toStrictEqual(NO_CONTENT);
-        expect(bodyOf(services.BelongsToUpdater)).toStrictEqual({ data: { id: '6' } });
+        expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: { id: '6' } }));
         expect(countedCollections(counts)).toStrictEqual(['owners']);
         expect(gets).toStrictEqual([]);
       });
