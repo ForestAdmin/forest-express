@@ -1,3 +1,10 @@
+## [10.10.2](https://github.com/ForestAdmin/forest-express/compare/v10.10.1...v10.10.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **associations:** check permission and scope on relationship writes ([#1075](https://github.com/ForestAdmin/forest-express/issues/1075)) ([d874e08](https://github.com/ForestAdmin/forest-express/commit/d874e08109884f6601b3088a1009f627da6c3fad))
+
 ## [10.10.1](https://github.com/ForestAdmin/forest-express/compare/v10.10.0...v10.10.1) (2026-12-01)
 
 
