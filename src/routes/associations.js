@@ -254,13 +254,26 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         readIds,
       );
 
-      app.get(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}.csv`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), exportCSV);
-      app.get(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), list);
+      // Reading related records takes the related collection's own permissions, iso the v2 agent.
+      app.get(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}.csv`, opts),
+        auth.ensureAuthenticated,
+        permissionMiddlewareCreator.list(),
+        permissionMiddlewareCreator.export(),
+        permissionMiddlewareCreator.segmentQuery(),
+        exportCSV,
+      );
+      app.get(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
+        auth.ensureAuthenticated,
+        permissionMiddlewareCreator.list(),
+        permissionMiddlewareCreator.segmentQuery(),
+        list,
+      );
       app.get(
         path.generate(`${modelName}/:recordId/relationships/${association.field}/count`, opts),
         auth.ensureAuthenticated,
+        permissionMiddlewareCreator.list(),
         permissionMiddlewareCreator.segmentQuery(),
         count,
       );

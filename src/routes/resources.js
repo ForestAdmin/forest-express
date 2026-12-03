@@ -154,6 +154,8 @@ module.exports = function Resources(app, model, { configStore } = inject()) {
     app.get(
       `${path.generate(modelName, lianaOptions)}.csv`,
       auth.ensureAuthenticated,
+      // Exporting records takes browsing them too, iso the v2 agent.
+      permissionMiddlewareCreator.list(),
       permissionMiddlewareCreator.export(),
       this.exportCSV,
     );

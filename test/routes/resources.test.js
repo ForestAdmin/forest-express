@@ -1,4 +1,6 @@
 const { init, inject } = require('@forestadmin/context');
+const auth = require('../../src/services/auth');
+const { default: ForbiddenError } = require('../../src/utils/errors/forbidden-error');
 
 const RecordsGetter = require('../../src/services/exposed/records-getter');
 const Resources = require('../../src/routes/resources');
@@ -16,7 +18,98 @@ jest.mock('../../src/deserializers/resource');
  * are called with the proper parameters to avoid new regressions when the interface
  * between forest-express and the dependent packages changes.
  */
+const user = { id: 1, renderingId: 2, email: 'user@forestadmin.com' };
+
+function executeMiddleware(middleware, request) {
+  return new Promise((resolve) => {
+    middleware(request, {}, (error) => resolve(error));
+  });
+}
+
+// Runs a route's middlewares in order, without its handler, stopping at the first error.
+async function runGuards(route, request) {
+  const middlewares = route.slice(1, -1);
+  for (let index = 0; index < middlewares.length; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const error = await executeMiddleware(middlewares[index], request);
+    if (error) return { error };
+  }
+  return { passed: true };
+}
+
+function setupCsvRoute({ canBrowse = true, canExport = true } = {}) {
+  const allowedIf = (allowed) => jest.fn(() => (allowed
+    ? Promise.resolve()
+    : Promise.reject(new ForbiddenError())));
+  const assertCanBrowse = allowedIf(canBrowse);
+  const assertCanExport = allowedIf(canExport);
+  const app = {
+    get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn(),
+  };
+
+  init((context) => context
+    .addInstance('configStore', {
+      Implementation: { getModelName: () => 'books' },
+      lianaOptions: {},
+    })
+    .addInstance('authorizationService', {
+      assertCanBrowse,
+      assertCanExport,
+      assertCanExecuteSegmentQuery: jest.fn(() => Promise.resolve()),
+    })
+    .addInstance('actionAuthorizationService', {})
+    .addInstance('logger', { warn: jest.fn(), error: jest.fn() }));
+  jest.spyOn(auth, 'ensureAuthenticated').mockImplementation((request, response, next) => next());
+
+  new Resources(app, { name: 'book' }, inject()).perform();
+  const csvRoute = app.get.mock.calls.find(([routePath]) => routePath === '/forest/books.csv');
+  const request = {
+    route: { path: '/forest/books.csv' }, params: {}, query: {}, user,
+  };
+
+  return {
+    csvRoute, request, assertCanBrowse, assertCanExport,
+  };
+}
+
 describe('routes > resources', () => {
+  describe('csv route', () => {
+    it('answers 403 when the role cannot browse the collection, even with export', async () => {
+      expect.assertions(3);
+      const { csvRoute, request, assertCanBrowse } = setupCsvRoute({ canBrowse: false });
+
+      const result = await runGuards(csvRoute, request);
+
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect(result.error.status).toBe(403);
+      expect(assertCanBrowse).toHaveBeenCalledWith(user, 'books', null);
+    });
+
+    it('answers 403 when the role can browse but cannot export the collection', async () => {
+      expect.assertions(3);
+      const { csvRoute, request, assertCanExport } = setupCsvRoute({ canExport: false });
+
+      const result = await runGuards(csvRoute, request);
+
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect(result.error.status).toBe(403);
+      expect(assertCanExport).toHaveBeenCalledWith(user, 'books');
+    });
+
+    it('reaches the csv handler when the role can browse and export the collection', async () => {
+      expect.assertions(3);
+      const {
+        csvRoute, request, assertCanBrowse, assertCanExport,
+      } = setupCsvRoute();
+
+      const result = await runGuards(csvRoute, request);
+
+      expect(result).toStrictEqual({ passed: true });
+      expect(assertCanBrowse).toHaveBeenCalledWith(user, 'books', null);
+      expect(assertCanExport).toHaveBeenCalledWith(user, 'books');
+    });
+  });
+
   describe('.update', () => {
     it('should work when all parameters are valid', async () => {
       // Mock app state
