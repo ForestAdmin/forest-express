@@ -11,6 +11,8 @@ const ResourceDeserializer = require('../deserializers/resource');
 const ParamsFieldsDeserializer = require('../deserializers/params-fields');
 const RecordsGetter = require('../services/exposed/records-getter');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
+const QueryDeserializer = require('../deserializers/query');
+const { default: BadRequestError } = require('../utils/errors/bad-request-error');
 
 module.exports = function Associations(app, model, Implementation, integrator, opts) {
   const { modelsManager } = inject();
@@ -98,6 +100,21 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       .catch(next);
   }
 
+  // The ids of the records a has-many write links, or null when the route resolves them itself.
+  function readLinkedIds(request) {
+    const { data } = request.body ?? {};
+    if (Array.isArray(data)) return data.map((record) => record?.id);
+
+    const attributes = new QueryDeserializer(data?.attributes ?? {}).perform();
+    if (RecordsGetter.isExplicitIdSelection(attributes)) {
+      if (!Array.isArray(attributes.ids)) throw new BadRequestError('The selected ids must be a list.');
+      return attributes.ids;
+    }
+
+    // A select-all is resolved by the scoped related list of the record the URL names.
+    return null;
+  }
+
   function add(request, response, next) {
     const params = _.extend(request.params, getAssociation(request));
     const data = request.body;
@@ -120,38 +137,51 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       .catch(next);
   }
 
+  // A select-all lists the related records of the record the URL names, whatever the body says.
+  function selectAllOfUrlParent(request, params) {
+    return {
+      body: {
+        data: {
+          attributes: {
+            ...request.body.data.attributes,
+            parent_collection_name: modelName,
+            parent_collection_id: params.recordId,
+            parent_association_name: params.associationName,
+          },
+        },
+      },
+    };
+  }
+
   async function remove(request, response, next) {
-    const { params, associationModel } = getContext(request);
+    try {
+      const { params, associationModel } = getContext(request);
+      const { data } = request.body ?? {};
 
-    let body;
-    // NOTICE: There are three ways to receive request data from frontend:
-    //         - Legacy: `{ body: { data: [ { id: 1, … }, { id: 2, … }, … ]} }`.
-    //         - IDs (select some)
-    //         - Or query params (select all).
-    //
-    //         The HasManyDissociator currently accepts a `data` parameter that has to be formatted
-    //         as the legacy one.
-    const hasBodyAttributes = request.body && request.body.data && request.body.data.attributes;
-    const isLegacyRequest = request.body && request.body.data && Array.isArray(request.body.data);
-    if (!hasBodyAttributes && isLegacyRequest) {
-      body = request.body;
-    } else if (hasBodyAttributes) {
-      const getter = new RecordsGetter(associationModel, request.user, request.query);
-      const ids = await getter.getIdsFromRequest(request);
+      // The HasManyDissociator reads the legacy shape, `data` listing the records.
+      let body;
+      if (Array.isArray(data)) {
+        body = request.body;
+      } else if (data?.attributes) {
+        const ids = readLinkedIds(request)
+          ?? await new RecordsGetter(associationModel, request.user, request.query)
+            .getIdsFromRequest(selectAllOfUrlParent(request, params));
 
-      body = { data: ids.map((id) => ({ id })) };
+        body = { data: ids.map((id) => ({ id })) };
+      }
+
+      await new Implementation.HasManyDissociator(
+        model,
+        associationModel,
+        opts,
+        params,
+        body,
+      ).perform();
+
+      return response.status(204).send();
+    } catch (error) {
+      return next(error);
     }
-
-    return new Implementation.HasManyDissociator(
-      model,
-      associationModel,
-      opts,
-      params,
-      body,
-    )
-      .perform()
-      .then(() => { response.status(204).send(); })
-      .catch(next);
   }
 
   function update(request, response, next) {
@@ -187,11 +217,42 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         .catch(next);
   }
 
+  const recordPermissions = new PermissionMiddlewareCreator(modelName);
+
+  // Handlers read the legacy shape, `data` listing the linked records.
+  function writeLinkedIds(request, ids) {
+    const { data } = request.body;
+    const kept = new Set(ids);
+
+    request.body = {
+      ...request.body,
+      data: Array.isArray(data)
+        ? data.filter((record) => kept.has(record?.id))
+        : ids.map((id) => ({ id })),
+    };
+  }
+
+  function keepHasManyLinkedInScope(associationName, permissionMiddlewareCreator, readIds) {
+    // An embedded has-many has no related collection, so no scope of its own.
+    const relatedModelName = getAssociationField(associationName);
+    if (!relatedModelName) return (request, response, next) => next();
+
+    return permissionMiddlewareCreator.keepLinkedInScope(relatedModelName, {
+      readIds,
+      writeIds: writeLinkedIds,
+    });
+  }
+
   this.perform = () => {
     // NOTICE: HasMany associations routes
     _.each(SchemaUtil.getHasManyAssociations(schema), (association) => {
       const relatedModelName = getAssociationField(association.field) || modelName;
       const permissionMiddlewareCreator = new PermissionMiddlewareCreator(relatedModelName);
+      const keepLinkedInScope = (readIds) => keepHasManyLinkedInScope(
+        association.field,
+        permissionMiddlewareCreator,
+        readIds,
+      );
 
       app.get(path.generate(`${modelName}/:recordId/relationships/${
         association.field}.csv`, opts), auth.ensureAuthenticated, permissionMiddlewareCreator.segmentQuery(), exportCSV);
@@ -203,26 +264,64 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         permissionMiddlewareCreator.segmentQuery(),
         count,
       );
-      app.post(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}`, opts), auth.ensureAuthenticated, add);
+      app.post(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
+        auth.ensureAuthenticated,
+        recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
+        permissionMiddlewareCreator.segmentQuery(),
+        recordPermissions.requireRecordInScope(),
+        // Associating has no select-all: a body naming no record links none.
+        keepLinkedInScope((request) => readLinkedIds(request) ?? []),
+        add,
+      );
       // NOTICE: This route only works for embedded has many
       app.put(
         path.generate(`${modelName}/:recordId/relationships/${association.field}/:recordIndex`, opts),
         auth.ensureAuthenticated,
+        recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
+        recordPermissions.requireRecordInScope(),
         updateEmbeddedDocument(association.field),
       );
       app.delete(
         path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.segmentQuery({ honorsSelection: true }),
+        // Same reading of the flag as the dissociators, which delete on any non-empty value.
+        recordPermissions.relationshipPermissions((request) => (request.query?.delete
+          ? { delete: [relatedModelName] }
+          : { edit: [relatedModelName] })),
+        recordPermissions.requireRecordInScope(),
+        keepLinkedInScope(readLinkedIds),
         remove,
       );
     });
 
     // NOTICE: belongsTo associations routes
     _.each(SchemaUtil.getBelongsToAssociations(schema), (association) => {
-      app.put(path.generate(`${modelName}/:recordId/relationships/${
-        association.field}`, opts), auth.ensureAuthenticated, update);
+      const relatedModelName = getAssociationField(association.field);
+      // A has-one link is written on the linked record, a belongs-to one on this record.
+      const guards = association.relationship === 'HasOne'
+        ? [
+          recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
+          recordPermissions.requireRecordInScope(),
+          recordPermissions.hasOneInScope(association.field, relatedModelName),
+        ]
+        : [
+          recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
+          recordPermissions.requireRecordInScope(),
+          // Unlinking names no record, so only a new link is restricted by the linked scope.
+          recordPermissions.keepLinkedInScope(relatedModelName, {
+            readIds: (request) => (request.body?.data ? [request.body.data.id] : null),
+            writeIds: () => {},
+          }),
+        ];
+
+      app.put(
+        path.generate(`${modelName}/:recordId/relationships/${association.field}`, opts),
+        auth.ensureAuthenticated,
+        ...guards,
+        update,
+      );
     });
   };
 };
