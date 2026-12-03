@@ -13,8 +13,7 @@ const RecordsGetter = require('../services/exposed/records-getter');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
 const QueryDeserializer = require('../deserializers/query');
 const { default: BadRequestError } = require('../utils/errors/bad-request-error');
-
-const DEFAULT_TIMEZONE = 'UTC';
+const { timezoneOf } = require('../utils/request-timezone');
 
 module.exports = function Associations(app, model, Implementation, integrator, opts) {
   const { modelsManager } = inject();
@@ -201,7 +200,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     );
     const { relationship } = _.find(schema.fields, { field: params.associationName }) ?? {};
     const scopeContext = lianaScopesHasOne && relationship === 'HasOne'
-      ? [{ user: request.user, timezone: request.query?.timezone ?? DEFAULT_TIMEZONE }]
+      ? [{ user: request.user, timezone: timezoneOf(request) }]
       : [];
 
     return new Implementation.BelongsToUpdater(
