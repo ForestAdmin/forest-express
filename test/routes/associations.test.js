@@ -10,10 +10,11 @@ const ResourceSerializer = require('../../src/serializers/resource');
 
 const user = { id: 1, renderingId: 2, email: 'user@forestadmin.com' };
 const segmentQuery = 'select id from cars';
-const relatedPath = '/forest/owners/:recordId/relationships/cars';
+// The field name differs from the related collection's, so a check on the wrong one fails.
+const relatedPath = '/forest/owners/:recordId/relationships/vehicles';
 
 const buildRequest = ({ query = {}, body } = {}) => ({
-  route: { path: '/forest/owners/:recordId/relationships/cars' },
+  route: { path: relatedPath },
   params: { recordId: '42' },
   query,
   body,
@@ -47,7 +48,7 @@ function setupAssociations({
   Schemas.schemas = {
     owners: {
       name: 'owners',
-      fields: [{ field: 'cars', type: ['Number'], reference: 'cars.id' }],
+      fields: [{ field: 'vehicles', type: ['Number'], reference: 'cars.id' }],
     },
     cars: { name: 'cars', primaryKeys: ['id'] },
   };
@@ -260,7 +261,7 @@ describe('routes > associations', () => {
         ownersModel,
         carsModel,
         {},
-        expect.objectContaining({ recordId: '42', associationName: 'cars', segmentQuery }),
+        expect.objectContaining({ recordId: '42', associationName: 'vehicles', segmentQuery }),
         user,
       );
       expect(response.send).toHaveBeenCalledOnceWith(serializedRecords);
