@@ -1,3 +1,10 @@
+## [10.10.3](https://github.com/ForestAdmin/forest-express/compare/v10.10.2...v10.10.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **associations:** check the related collection's permissions on related reads ([#1076](https://github.com/ForestAdmin/forest-express/issues/1076)) ([7108dc3](https://github.com/ForestAdmin/forest-express/commit/7108dc3044b63398b6b63e20b7680ccfcb7a50cd))
+
 ## [10.10.2](https://github.com/ForestAdmin/forest-express/compare/v10.10.1...v10.10.2) (2026-12-03)
 
 
