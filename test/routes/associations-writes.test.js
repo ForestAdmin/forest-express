@@ -4,6 +4,7 @@ const Schemas = require('../../src/generators/schemas');
 const auth = require('../../src/services/auth');
 const { default: ForbiddenError } = require('../../src/utils/errors/forbidden-error');
 const { default: NotFoundError } = require('../../src/utils/errors/not-found-error');
+const { default: BadRequestError } = require('../../src/utils/errors/bad-request-error');
 
 jest.mock('../../src/deserializers/resource');
 
@@ -57,13 +58,13 @@ function matches(record, condition) {
 
 const defaultRecords = {
   owners: [{ id: '42' }, { id: '43' }],
-  cars: [{ id: '7' }, { id: '8' }, { id: '9' }],
+  cars: [{ id: '7', owner: '42' }, { id: '8', owner: '42' }, { id: '9', owner: '42' }, { id: '11', owner: '43' }],
   companies: [{ id: '3' }],
   passports: [{ id: '5' }, { id: '6' }, { id: '10' }],
 };
 
 const defaultScope = {
-  owners: ['42'], cars: ['7', '8'], companies: ['3'], passports: ['5', '10'],
+  owners: ['42'], cars: ['7', '8', '11'], companies: ['3'], passports: ['5', '10'],
 };
 
 function setupAssociations({
@@ -159,6 +160,13 @@ function setupAssociations({
           .length;
       },
     })),
+    // The related records of a parent, scoped like the related list.
+    HasManyGetter: jest.fn((parentModel, model, _opts, params) => ({
+      perform: async () => [records[model.name]
+        .filter((record) => parentModel.name === 'owners' && params.associationName === 'cars'
+          && record.owner === params.recordId)
+        .filter((record) => inScope[model.name].includes(record.id))],
+    })),
     ...services,
   };
 
@@ -234,6 +242,20 @@ describe('routes > associations > writes', () => {
         countOf('owners', ['42']),
         countOf('cars', ['7', '8']),
       ]);
+    });
+
+    it('answers 400 and associates nothing when the selected ids are not a list', async () => {
+      expect.assertions(3);
+      const { app, services } = setupAssociations();
+
+      const result = await runRoute(
+        findRoute(app.post, route),
+        request({ route, body: { data: { attributes: { ids: '78' } } } }),
+      );
+
+      expect(result.error).toBeInstanceOf(BadRequestError);
+      expect(result.error.status).toBe(400);
+      expect(services.HasManyAssociator).not.toHaveBeenCalled();
     });
 
     it('answers 403 when the role cannot edit the associated collection', async () => {
@@ -494,6 +516,39 @@ describe('routes > associations > writes', () => {
       expect(result).toStrictEqual(NO_CONTENT);
       expect(countedCollections(counts)).toStrictEqual(['owners']);
       expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
+    });
+
+    it.each([
+      ['names no parent', {}],
+      ['names another parent', {
+        parent_collection_name: 'owners', parent_collection_id: '43', parent_association_name: 'cars',
+      }],
+    ])('dissociates on a select-all the related records of the URL record when the body %s', async (_label, parent) => {
+      expect.assertions(2);
+      const { app, services } = setupAssociations();
+      const body = { data: { attributes: { all_records: true, ...parent } } };
+
+      const result = await runRoute(
+        findRoute(app.delete, route),
+        request({ route, query: { delete: 'true' }, body }),
+      );
+
+      expect(result).toStrictEqual(NO_CONTENT);
+      expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
+    });
+
+    it('answers 400 and dissociates nothing when the selected ids are not a list', async () => {
+      expect.assertions(3);
+      const { app, services } = setupAssociations();
+
+      const result = await runRoute(
+        findRoute(app.delete, route),
+        request({ route, body: { data: { attributes: { ids: '78' } } } }),
+      );
+
+      expect(result.error).toBeInstanceOf(BadRequestError);
+      expect(result.error.status).toBe(400);
+      expect(services.HasManyDissociator).not.toHaveBeenCalled();
     });
 
     it('passes on a failure the dissociation throws', async () => {

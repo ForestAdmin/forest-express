@@ -12,6 +12,7 @@ const ParamsFieldsDeserializer = require('../deserializers/params-fields');
 const RecordsGetter = require('../services/exposed/records-getter');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
 const QueryDeserializer = require('../deserializers/query');
+const { default: BadRequestError } = require('../utils/errors/bad-request-error');
 
 module.exports = function Associations(app, model, Implementation, integrator, opts) {
   const { modelsManager } = inject();
@@ -105,9 +106,12 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     if (Array.isArray(data)) return data.map((record) => record?.id);
 
     const attributes = new QueryDeserializer(data?.attributes ?? {}).perform();
-    if (RecordsGetter.isExplicitIdSelection(attributes)) return attributes.ids;
+    if (RecordsGetter.isExplicitIdSelection(attributes)) {
+      if (!Array.isArray(attributes.ids)) throw new BadRequestError('The selected ids must be a list.');
+      return attributes.ids;
+    }
 
-    // A select-all is resolved by the related records list, which applies the scope.
+    // A select-all is resolved by the scoped related list of the record the URL names.
     return null;
   }
 
@@ -133,6 +137,22 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       .catch(next);
   }
 
+  // A select-all lists the related records of the record the URL names, whatever the body says.
+  function selectAllOfUrlParent(request, params) {
+    return {
+      body: {
+        data: {
+          attributes: {
+            ...request.body.data.attributes,
+            parent_collection_name: modelName,
+            parent_collection_id: params.recordId,
+            parent_association_name: params.associationName,
+          },
+        },
+      },
+    };
+  }
+
   async function remove(request, response, next) {
     try {
       const { params, associationModel } = getContext(request);
@@ -145,7 +165,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       } else if (data?.attributes) {
         const ids = readLinkedIds(request)
           ?? await new RecordsGetter(associationModel, request.user, request.query)
-            .getIdsFromRequest(request);
+            .getIdsFromRequest(selectAllOfUrlParent(request, params));
 
         body = { data: ids.map((id) => ({ id })) };
       }
