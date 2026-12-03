@@ -30,7 +30,20 @@ function findRoute(routeRegistrar, routePath) {
   return routeRegistrar.mock.calls.find(([registeredPath]) => registeredPath === routePath);
 }
 
-function setupAssociations({ canExecuteSegmentQuery = true } = {}) {
+// Runs a route's middlewares in order, without its handler, stopping at the first error.
+async function runGuards(route, request) {
+  const middlewares = route.slice(1, -1);
+  for (let index = 0; index < middlewares.length; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const error = await executeMiddleware(middlewares[index], request);
+    if (error) return { error };
+  }
+  return { passed: true };
+}
+
+function setupAssociations({
+  canExecuteSegmentQuery = true, canBrowse = true, canExport = true,
+} = {}) {
   Schemas.schemas = {
     owners: {
       name: 'owners',
@@ -42,6 +55,12 @@ function setupAssociations({ canExecuteSegmentQuery = true } = {}) {
   const assertCanExecuteSegmentQuery = jest.fn(() => (canExecuteSegmentQuery
     ? Promise.resolve()
     : Promise.reject(new ForbiddenError())));
+
+  const allowedIf = (allowed) => jest.fn(() => (allowed
+    ? Promise.resolve()
+    : Promise.reject(new ForbiddenError())));
+  const assertCanBrowse = allowedIf(canBrowse);
+  const assertCanExport = allowedIf(canExport);
 
   const carsModel = { name: 'cars' };
   const ownersModel = { name: 'owners' };
@@ -62,7 +81,9 @@ function setupAssociations({ canExecuteSegmentQuery = true } = {}) {
 
   init((context) => context
     .addInstance('modelsManager', { getModels: () => [carsModel] })
-    .addInstance('authorizationService', { assertCanExecuteSegmentQuery })
+    .addInstance('authorizationService', {
+      assertCanExecuteSegmentQuery, assertCanBrowse, assertCanExport,
+    })
     .addInstance('actionAuthorizationService', {})
     .addInstance('logger', { warn: jest.fn(), error: jest.fn() }));
 
@@ -75,7 +96,14 @@ function setupAssociations({ canExecuteSegmentQuery = true } = {}) {
   new Associations(app, ownersModel, Implementation, {}, {}).perform();
 
   return {
-    app, assertCanExecuteSegmentQuery, Implementation, carsModel, ownersModel, serializedRecords,
+    app,
+    assertCanExecuteSegmentQuery,
+    assertCanBrowse,
+    assertCanExport,
+    Implementation,
+    carsModel,
+    ownersModel,
+    serializedRecords,
   };
 }
 
@@ -87,21 +115,21 @@ describe('routes > associations', () => {
       const { app } = setupAssociations();
 
       expect(app.get).toHaveBeenCalledTimes(3);
-      expect(findRoute(app.get, `${relatedPath}.csv`)).toHaveLength(4);
-      expect(findRoute(app.get, relatedPath)).toHaveLength(4);
-      expect(findRoute(app.get, `${relatedPath}/count`)).toHaveLength(4);
+      expect(findRoute(app.get, `${relatedPath}.csv`)).toHaveLength(6);
+      expect(findRoute(app.get, relatedPath)).toHaveLength(5);
+      expect(findRoute(app.get, `${relatedPath}/count`)).toHaveLength(5);
       expect(findRoute(app.delete, relatedPath)).toHaveLength(7);
       expect(app.delete).toHaveBeenCalledTimes(1);
       expect(findRoute(app.post, relatedPath)).toHaveLength(7);
       expect(findRoute(app.put, `${relatedPath}/:recordIndex`)).toHaveLength(5);
-      expect(typeof findRoute(app.get, relatedPath)[2]).toBe('function');
+      expect(typeof findRoute(app.get, relatedPath).at(-2)).toBe('function');
     });
 
     it('checks the segment query permission of the related collection on the list route', async () => {
       expect.assertions(2);
 
       const { app, assertCanExecuteSegmentQuery } = setupAssociations();
-      const segmentQueryMiddleware = findRoute(app.get, relatedPath)[2];
+      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-2);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -116,7 +144,7 @@ describe('routes > associations', () => {
       expect.assertions(3);
 
       const { app, Implementation } = setupAssociations({ canExecuteSegmentQuery: false });
-      const segmentQueryMiddleware = findRoute(app.get, relatedPath)[2];
+      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-2);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -132,7 +160,7 @@ describe('routes > associations', () => {
       expect.assertions(2);
 
       const { app, assertCanExecuteSegmentQuery } = setupAssociations();
-      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}/count`)[2];
+      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}/count`).at(-2);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -149,7 +177,7 @@ describe('routes > associations', () => {
       const { app, assertCanExecuteSegmentQuery } = setupAssociations(
         { canExecuteSegmentQuery: false },
       );
-      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}.csv`)[2];
+      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}.csv`).at(-2);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -215,7 +243,7 @@ describe('routes > associations', () => {
       const {
         app, Implementation, carsModel, ownersModel, serializedRecords,
       } = setupAssociations();
-      const [, authMiddleware, segmentQueryMiddleware, listHandler] = findRoute(
+      const [, authMiddleware, browseMiddleware, segmentQueryMiddleware, listHandler] = findRoute(
         app.get,
         relatedPath,
       );
@@ -223,6 +251,7 @@ describe('routes > associations', () => {
       const response = { send: jest.fn() };
 
       await new Promise((resolve) => { authMiddleware(request, response, resolve); });
+      await new Promise((resolve) => { browseMiddleware(request, response, resolve); });
       await new Promise((resolve) => { segmentQueryMiddleware(request, response, resolve); });
       await listHandler(request, response, jest.fn());
 
@@ -235,6 +264,57 @@ describe('routes > associations', () => {
         user,
       );
       expect(response.send).toHaveBeenCalledOnceWith(serializedRecords);
+    });
+  });
+  describe('has-many related reads', () => {
+    const readRoutes = [
+      ['csv', `${relatedPath}.csv`],
+      ['list', relatedPath],
+      ['count', `${relatedPath}/count`],
+    ];
+
+    it.each(readRoutes)('answers 403 on the related %s route when the role cannot browse the related collection', async (_label, routePath) => {
+      expect.assertions(3);
+      const { app, assertCanBrowse } = setupAssociations({ canBrowse: false });
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect(result.error.status).toBe(403);
+      expect(assertCanBrowse).toHaveBeenCalledWith(user, 'cars', null);
+    });
+
+    it('answers 403 on the related csv route when the role cannot export the related collection', async () => {
+      expect.assertions(3);
+      const { app, assertCanExport } = setupAssociations({ canExport: false });
+
+      const result = await runGuards(findRoute(app.get, `${relatedPath}.csv`), buildRequest());
+
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect(result.error.status).toBe(403);
+      expect(assertCanExport).toHaveBeenCalledWith(user, 'cars');
+    });
+
+    it('reaches the related csv handler when the role can browse and export the related collection', async () => {
+      expect.assertions(3);
+      const { app, assertCanBrowse, assertCanExport } = setupAssociations();
+
+      const result = await runGuards(findRoute(app.get, `${relatedPath}.csv`), buildRequest());
+
+      expect(result).toStrictEqual({ passed: true });
+      expect(assertCanBrowse).toHaveBeenCalledWith(user, 'cars', null);
+      expect(assertCanExport).toHaveBeenCalledWith(user, 'cars');
+    });
+
+    it.each(readRoutes.slice(1))('reaches the related %s handler with browse alone on the related collection', async (_label, routePath) => {
+      expect.assertions(3);
+      const { app, assertCanBrowse, assertCanExport } = setupAssociations({ canExport: false });
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result).toStrictEqual({ passed: true });
+      expect(assertCanBrowse).toHaveBeenCalledWith(user, 'cars', null);
+      expect(assertCanExport).not.toHaveBeenCalled();
     });
   });
 });
