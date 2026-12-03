@@ -14,6 +14,8 @@ const PermissionMiddlewareCreator = require('../middlewares/permissions');
 const QueryDeserializer = require('../deserializers/query');
 const { default: BadRequestError } = require('../utils/errors/bad-request-error');
 
+const DEFAULT_TIMEZONE = 'UTC';
+
 module.exports = function Associations(app, model, Implementation, integrator, opts) {
   const { modelsManager } = inject();
   const modelName = Implementation.getModelName(model);
@@ -184,6 +186,10 @@ module.exports = function Associations(app, model, Implementation, integrator, o
     }
   }
 
+  // A liana that says so restricts a has-one write to the user's scope itself, as the v2 agent
+  // does; otherwise the has-one route's middlewares do, as far as the setter lets them.
+  const lianaScopesHasOne = Implementation.BelongsToUpdater?.restrictsHasOneToScope === true;
+
   function update(request, response, next) {
     const params = _.extend(request.params, getAssociation(request));
     const data = request.body;
@@ -193,6 +199,10 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       models,
       (innerModel) => Implementation.getModelName(innerModel) === associationField,
     );
+    const { relationship } = _.find(schema.fields, { field: params.associationName }) ?? {};
+    const scopeContext = lianaScopesHasOne && relationship === 'HasOne'
+      ? [{ user: request.user, timezone: request.query?.timezone ?? DEFAULT_TIMEZONE }]
+      : [];
 
     return new Implementation.BelongsToUpdater(
       model,
@@ -200,6 +210,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       opts,
       params,
       data,
+      ...scopeContext,
     )
       .perform()
       .then(() => { response.status(204).send(); })
@@ -317,7 +328,9 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         ? [
           recordPermissions.relationshipPermissions(() => ({ edit: [relatedModelName] })),
           recordPermissions.requireRecordInScope(),
-          recordPermissions.hasOneInScope(association.field, relatedModelName),
+          ...(lianaScopesHasOne
+            ? []
+            : [recordPermissions.hasOneInScope(association.field, relatedModelName)]),
         ]
         : [
           recordPermissions.relationshipPermissions(() => ({ edit: [modelName] })),
