@@ -1,3 +1,10 @@
+# [10.11.0](https://github.com/ForestAdmin/forest-express/compare/v10.10.3...v10.11.0) (2026-12-04)
+
+
+### Features
+
+* **associations:** let a liana restrict a has-one replacement to the user's scope ([#1077](https://github.com/ForestAdmin/forest-express/issues/1077)) ([990df3e](https://github.com/ForestAdmin/forest-express/commit/990df3e43d454e4d67b652b95e04b9ce78159322))
+
 ## [10.10.3](https://github.com/ForestAdmin/forest-express/compare/v10.10.2...v10.10.3) (2026-12-03)
 
 
