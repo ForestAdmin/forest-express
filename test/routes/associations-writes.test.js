@@ -76,6 +76,7 @@ function setupAssociations({
   passportsSchema = {},
   virtual = [],
   excluded = [],
+  restrictsHasOneToScope = false,
 } = {}) {
   const schema = (name, extra = {}) => ({
     name, primaryKeys: ['id'], fields: [{ field: 'id', type: 'Number' }], isVirtual: virtual.includes(name), ...extra,
@@ -130,6 +131,7 @@ function setupAssociations({
     BelongsToUpdater: jest.fn(() => ({ perform: () => Promise.resolve() })),
     EmbeddedDocumentUpdater: jest.fn(() => ({ perform: () => Promise.resolve() })),
   };
+  if (restrictsHasOneToScope) services.BelongsToUpdater.restrictsHasOneToScope = true;
   const Implementation = {
     getModelName: (model) => model.name,
     // The record with its has-one linked record, unscoped on the linked collection like the ORMs.
@@ -873,6 +875,89 @@ describe('routes > associations > writes', () => {
         expect(services.BelongsToUpdater).toHaveBeenCalledWith(...writeOf('passport', { data: { id: '6' } }));
         expect(countedCollections(counts)).toStrictEqual(['owners']);
         expect(gets).toStrictEqual([]);
+      });
+
+      describe('with a liana that restricts the write to the scope itself', () => {
+        const scoped = (options) => setupAssociations({ restrictsHasOneToScope: true, ...options });
+        const scopeContext = { user, timezone: 'Europe/Paris' };
+
+        it.each([
+          ['links another record', '5', { data: { id: '5' } }],
+          ['unlinks', null, { data: null }],
+          ['relinks the same record', '6', { data: { id: '6' } }],
+        ])('%s while a record outside the scope is linked, leaving that record to the liana', async (_label, id, body) => {
+          expect.assertions(3);
+          const { app, services, gets } = scoped({ records: linkedTo({ 6: '42' }) });
+
+          const result = await runRoute(findRoute(app.put, hasOneRoute), link(id));
+
+          expect(result).toStrictEqual(NO_CONTENT);
+          expect(services.BelongsToUpdater)
+            .toHaveBeenCalledWith(...writeOf('passport', body), scopeContext);
+          expect(gets).toStrictEqual([]);
+        });
+
+        it('passes a new record outside the scope on for the liana to leave unlinked', async () => {
+          expect.assertions(3);
+          const { app, services, counts } = scoped({ records: linkedTo({ 10: '42' }) });
+
+          const result = await runRoute(findRoute(app.put, hasOneRoute), link('6'));
+
+          expect(result).toStrictEqual(NO_CONTENT);
+          expect(services.BelongsToUpdater)
+            .toHaveBeenCalledWith(...writeOf('passport', { data: { id: '6' } }), scopeContext);
+          expect(countedCollections(counts)).toStrictEqual(['owners']);
+        });
+
+        it('reads the timezone as UTC when the request names none', async () => {
+          expect.assertions(1);
+          const { app, services } = scoped({ records: linkedTo({}) });
+          const withoutTimezone = { ...link('5'), query: {} };
+
+          await runRoute(findRoute(app.put, hasOneRoute), withoutTimezone);
+
+          expect(services.BelongsToUpdater).toHaveBeenCalledWith(
+            ...writeOf('passport', { data: { id: '5' } }),
+            { user, timezone: 'UTC' },
+          );
+        });
+
+        it('still answers 403 when the role cannot edit the linked collection', async () => {
+          expect.assertions(2);
+          const { app, services } = scoped({ editable: ['owners'] });
+
+          const result = await runRoute(findRoute(app.put, hasOneRoute), link('5'));
+
+          expect(result.error).toBeInstanceOf(ForbiddenError);
+          expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+        });
+
+        it('still answers 404 when the parent record is outside the scope', async () => {
+          expect.assertions(2);
+          const { app, services } = scoped({ records: linkedTo({}) });
+
+          const result = await runRoute(
+            findRoute(app.put, hasOneRoute),
+            request({ route: hasOneRoute, recordId: '43', body: { data: { id: '5' } } }),
+          );
+
+          expect(result.error).toBeInstanceOf(NotFoundError);
+          expect(services.BelongsToUpdater).not.toHaveBeenCalled();
+        });
+
+        it('passes no scope context on a belongs-to', async () => {
+          expect.assertions(1);
+          const { app, services } = scoped();
+          const companyRoute = `${ownersPath}/company`;
+
+          await runRoute(
+            findRoute(app.put, companyRoute),
+            request({ route: companyRoute, body: { data: { id: '3' } } }),
+          );
+
+          expect(services.BelongsToUpdater)
+            .toHaveBeenCalledWith(...writeOf('company', { data: { id: '3' } }));
+        });
       });
 
       it('passes on a failure to read the record linked so far', async () => {

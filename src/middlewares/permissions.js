@@ -9,6 +9,7 @@ const { default: NotFoundError } = require('../utils/errors/not-found-error');
 const errorHandler = require('../services/exposed/error-handler');
 const RecordsCounter = require('../services/exposed/records-counter').default;
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
+const { timezoneOf } = require('../utils/request-timezone');
 const {
   hasForgedRequesterId,
   unwrapSignedApprovalRequest,
@@ -17,12 +18,6 @@ const {
 
 const PACKED_NULL = 'null';
 const INTEGER_PATTERN = /^-?\d+$/;
-const DEFAULT_TIMEZONE = 'UTC';
-
-function timezoneOf(request) {
-  return request.query?.timezone ?? DEFAULT_TIMEZONE;
-}
-
 // A numeric key part must read as the same integer whichever way the datasource parses it.
 function isReadableKeyPart(value, type) {
   return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
