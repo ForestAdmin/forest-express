@@ -2,13 +2,13 @@ const AbstractRecordService = require('./abstract-records-service');
 const ResourceDeserializer = require('../../deserializers/resource');
 
 class RecordUpdater extends AbstractRecordService {
-  update(record, recordId) {
+  update(record, recordId, { redactRelatedRecords = true } = {}) {
     return new this.Implementation.ResourceUpdater(
       this.model,
       { ...this.params, recordId },
       record,
       this.user,
-      { redactRelatedRecords: false },
+      { redactRelatedRecords },
     )
       .perform();
   }

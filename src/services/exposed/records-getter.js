@@ -18,18 +18,19 @@ class RecordsGetter extends AbstractRecordService {
   /**
    * @param extraParams Deprecated. Should be removed for forest-express@10
    */
-  async getAll(extraParams = {}) {
+  async getAll(extraParams = {}, { redactRelatedRecords = true } = {}) {
     const { ResourcesGetter } = this.Implementation;
 
     // Load records
     const params = { ...this.params, ...extraParams };
-    // Customer code reads related records as stored; only what the agent serves is emptied.
+    // An overridden route serves what it reads, so related records outside the user's scope are
+    // emptied unless the caller asks for them as stored.
     const getter = new ResourcesGetter(
       this.model,
       this.lianaOptions,
       params,
       this.user,
-      { redactRelatedRecords: false },
+      { redactRelatedRecords },
     );
     const [records, fieldsSearched] = await getter.perform();
 

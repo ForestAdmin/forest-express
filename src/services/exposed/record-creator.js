@@ -2,14 +2,13 @@ const AbstractRecordService = require('./abstract-records-service');
 const ResourceDeserializer = require('../../deserializers/resource');
 
 class RecordCreator extends AbstractRecordService {
-  create(record) {
-    // Customer code reads related records as stored; only what the agent serves is emptied.
+  create(record, { redactRelatedRecords = true } = {}) {
     return new this.Implementation.ResourceCreator(
       this.model,
       this.params,
       record,
       this.user,
-      { redactRelatedRecords: false },
+      { redactRelatedRecords },
     )
       .perform();
   }

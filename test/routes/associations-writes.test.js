@@ -774,6 +774,20 @@ describe('routes > associations > writes', () => {
         expect(gets).toStrictEqual([{ collection: 'owners', recordId: '42', user }]);
       });
 
+      it('reads the record linked so far as stored, outside the linked collection scope', async () => {
+        expect.assertions(1);
+        const { app, Implementation } = setupAssociations({ records: linkedTo({ 10: '42' }) });
+
+        await runRoute(findRoute(app.put, hasOneRoute), link('5'));
+
+        expect(Implementation.ResourceGetter).toHaveBeenCalledWith(
+          { name: 'owners' },
+          expect.objectContaining({ recordId: '42' }),
+          user,
+          { redactRelatedRecords: false },
+        );
+      });
+
       it('unlinks a record in scope', async () => {
         expect.assertions(2);
         const { app, services } = setupAssociations({ records: linkedTo({ 10: '42' }) });

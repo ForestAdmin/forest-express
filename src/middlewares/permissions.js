@@ -475,7 +475,7 @@ class PermissionMiddlewareCreator {
       request.user,
       { timezone: timezoneOf(request) },
     );
-    const record = await getter.get(request.params.recordId);
+    const record = await getter.get(request.params.recordId, { redactRelatedRecords: false });
 
     const linked = record?.[associationName];
     if (!linked) return null;
