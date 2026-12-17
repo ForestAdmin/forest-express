@@ -731,7 +731,7 @@ describe('liana > index', () => {
         fs.writeFileSync(schemaFile, JSON.stringify(publishedSchema));
       });
 
-      const initAndPublish = async (mockExtraModules) => {
+      const initAndPublish = async (mockExtraModules, adaptedSchema = {}) => {
         nock('https://api.forestadmin.com')
           .post('/forest/apimaps/hashcheck')
           .reply(200, { sendSchema: false });
@@ -741,7 +741,7 @@ describe('liana > index', () => {
         const implementation = createFakeImplementation({
           connections: { db1: { models: { modelFoo: { modelName: 'modelFoo' } } } },
           schemaDir,
-        }, { SchemaAdapter: () => Promise.resolve({}) });
+        }, { SchemaAdapter: () => Promise.resolve(adaptedSchema) });
         const forestApp = await forestExpress.init(implementation);
         await forestApp._generateAndSendSchemaPromise;
 
@@ -803,6 +803,60 @@ describe('liana > index', () => {
           .send({ collectionNames: ['modelFoo'] });
 
         expect(response.status).toBe(401);
+      });
+
+      describe('when the schema is not sent by the agent itself', () => {
+        const initWithEnv = async (env, adaptedSchema) => {
+          const previous = Object.fromEntries(
+            Object.keys(env).map((key) => [key, process.env[key]]),
+          );
+          Object.assign(process.env, env);
+          try {
+            return await initAndPublish(() => {
+              // eslint-disable-next-line global-require
+              const auth = require('../src/services/auth');
+              jest.spyOn(auth, 'ensureAuthenticated').mockImplementation((req, res, next) => next());
+              return {};
+            }, adaptedSchema);
+          } finally {
+            Object.entries(previous).forEach(([key, value]) => {
+              if (value === undefined) delete process.env[key];
+              else process.env[key] = value;
+            });
+            nock.cleanAll();
+          }
+        };
+
+        it('answers the published collections when schema auto-apply is disabled', async () => {
+          fs.writeFileSync(schemaFile, JSON.stringify({
+            collections: [{ name: 'modelFoo', fields: [{ field: 'title', type: 'Boolean' }] }],
+            meta: {},
+          }));
+          const forestApp = await initWithEnv({ FOREST_DISABLE_AUTO_SCHEMA_APPLY: 'true' });
+
+          const response = await request(forestApp)
+            .post('/forest/_internal/capabilities')
+            .send({ collectionNames: ['modelFoo'] });
+
+          expect(response.status).toBe(200);
+          expect(response.body.collections).toStrictEqual([{
+            name: 'modelFoo',
+            fields: [{ name: 'title', type: 'Boolean', operators: ['blank', 'equal', 'not_equal', 'present', 'in'] }],
+          }]);
+        });
+
+        it('answers the collections it generates in development', async () => {
+          const forestApp = await initWithEnv({ NODE_ENV: 'development' }, {
+            name: 'modelFoo', fields: [{ field: 'title', type: 'String' }],
+          });
+
+          const response = await request(forestApp)
+            .post('/forest/_internal/capabilities')
+            .send({ collectionNames: ['modelFoo'] });
+
+          expect(response.status).toBe(200);
+          expect(response.body.collections.map(({ name }) => name)).toStrictEqual(['modelFoo']);
+        });
       });
     });
   });
