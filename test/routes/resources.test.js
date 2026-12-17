@@ -203,5 +203,28 @@ describe('routes > resources', () => {
 
       expect(resourceRemoverPerform).toHaveBeenCalledWith();
     });
+
+    it('should forward the error of a selection it cannot read, removing nothing', async () => {
+      const model = { name: 'book' };
+      const configStore = {
+        Implementation: {
+          getModelName: jest.fn(() => 'books'),
+          ResourcesRemover: jest.fn(),
+        },
+      };
+      init((context) => context.addInstance('configStore', configStore));
+
+      const error = new Error('The authors #42 does not exist.');
+      jest.spyOn(RecordsGetter.prototype, 'getIdsFromRequest').mockRejectedValue(error);
+
+      const next = jest.fn();
+      const req = { query: { timezone: 'Europe/Paris' }, user: { renderingId: 1 } };
+
+      const subject = new Resources({}, model, inject());
+      await subject.removeMany(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith(error);
+      expect(configStore.Implementation.ResourcesRemover).not.toHaveBeenCalled();
+    });
   });
 });

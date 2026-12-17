@@ -7,64 +7,16 @@ const RecordGetter = require('../services/exposed/record-getter');
 const { default: UnprocessableError } = require('../utils/errors/unprocessable-error');
 const { default: NotFoundError } = require('../utils/errors/not-found-error');
 const errorHandler = require('../services/exposed/error-handler');
-const RecordsCounter = require('../services/exposed/records-counter').default;
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
 const { timezoneOf } = require('../utils/request-timezone');
+const {
+  packId, hasNoScope, countInScope, keepInScope,
+} = require('../services/record-scope');
 const {
   hasForgedRequesterId,
   unwrapSignedApprovalRequest,
   assertCanTriggerOrApproveCustomAction,
 } = require('./custom-action-request');
-
-const PACKED_NULL = 'null';
-const INTEGER_PATTERN = /^-?\d+$/;
-// A numeric key part must read as the same integer whichever way the datasource parses it.
-function isReadableKeyPart(value, type) {
-  return value === null || type !== 'Number' || INTEGER_PATTERN.test(String(value));
-}
-
-// A record's id packed as the datasources read it, its keys joined by '|', a NULL part as 'null'.
-function packId(primaryKeys, record) {
-  return primaryKeys.map((key) => record[key] ?? PACKED_NULL).join('|');
-}
-
-// The filter matching packed ids on the collection's keys, or null when one cannot be matched.
-function buildIdsFilter(primaryKeys, ids, fields = []) {
-  const typeOf = (key) => fields.find((field) => field.field === key)?.type;
-
-  if (primaryKeys.length === 1) {
-    const [key] = primaryKeys;
-    const isScalar = (id) => typeof id === 'string' || Number.isFinite(id);
-    if (!ids.every((id) => isScalar(id) && isReadableKeyPart(id, typeOf(key)))) return null;
-
-    return JSON.stringify({ field: key, operator: 'in', value: ids });
-  }
-
-  // Composite ids pack a NULL part as the string 'null', which the datasources unpack to null.
-  const unpack = (id) => (typeof id === 'string' ? id.split('|') : [])
-    .map((part) => (part === PACKED_NULL ? null : part));
-  const isWellFormed = (parts) => parts.length === primaryKeys.length
-    && parts.every((part, index) => isReadableKeyPart(part, typeOf(primaryKeys[index])));
-
-  const unpackedIds = ids.map(unpack);
-  if (!unpackedIds.every(isWellFormed)) return null;
-
-  return JSON.stringify({
-    aggregator: 'or',
-    conditions: unpackedIds.map((parts) => ({
-      aggregator: 'and',
-      conditions: parts.map((value, index) => ({
-        field: primaryKeys[index], operator: 'equal', value,
-      })),
-    })),
-  });
-}
-
-// A smart collection, or one the agent does not expose, has no scope to restrict a write by.
-function hasNoScope(collectionName) {
-  const schema = Schemas.schemas[collectionName];
-  return !schema || schema.isVirtual;
-}
 
 class PermissionMiddlewareCreator {
   constructor(collectionName) {
@@ -365,45 +317,17 @@ class PermissionMiddlewareCreator {
   }
 
   async _countInScope(collectionName, ids, request) {
-    const { primaryKeys, fields } = Schemas.schemas[collectionName];
-    const filters = buildIdsFilter(primaryKeys, ids, fields);
-    if (!filters) return 0;
-
-    const counter = new RecordsCounter(
-      this.modelsManager.getModelByName(collectionName),
-      request.user,
-      { filters, timezone: timezoneOf(request) },
-    );
-
-    return counter.count();
+    return countInScope(collectionName, ids, request.user, timezoneOf(request), this._services());
   }
 
   // The ids, in their order, that name a record within the user's scope on the collection.
   async _keepInScope(collectionName, ids, request) {
-    if (hasNoScope(collectionName)) return ids;
-
-    // An id no record can have is left out, so it does not take the others down with it.
-    const { primaryKeys, fields } = Schemas.schemas[collectionName];
-    const countable = [...new Set(ids)].filter((id) => buildIdsFilter(primaryKeys, [id], fields));
-    const kept = new Set(await this._inScopeIds(collectionName, countable, request));
-
-    return ids.filter((id) => kept.has(id));
+    return keepInScope(collectionName, ids, request.user, timezoneOf(request), this._services());
   }
 
-  // Halves a batch whose count falls short, one count at a time, so a few ids outside the scope
-  // cost a few counts whatever the size of the batch.
-  async _inScopeIds(collectionName, distinctIds, request) {
-    if (!distinctIds.length) return [];
-
-    const count = await this._countInScope(collectionName, distinctIds, request);
-    if (count === distinctIds.length) return distinctIds;
-    if (count === 0 || distinctIds.length === 1) return [];
-
-    const middle = Math.ceil(distinctIds.length / 2);
-    const head = await this._inScopeIds(collectionName, distinctIds.slice(0, middle), request);
-    const tail = await this._inScopeIds(collectionName, distinctIds.slice(middle), request);
-
-    return [...head, ...tail];
+  /** @private */
+  _services() {
+    return { configStore: inject().configStore, modelsManager: this.modelsManager };
   }
 
   /**
