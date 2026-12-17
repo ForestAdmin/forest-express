@@ -479,6 +479,7 @@ exports.RecordsCounter = require('./services/exposed/records-counter').default;
 exports.RecordsExporter = require('./services/exposed/records-exporter');
 exports.RecordGetter = require('./services/exposed/record-getter');
 exports.RecordUpdater = require('./services/exposed/record-updater');
+exports.REDACTED_RELATED_PATHS = require('./services/exposed/redacted-related-paths').REDACTED_RELATED_PATHS;
 exports.RecordCreator = require('./services/exposed/record-creator');
 exports.RecordRemover = require('./services/exposed/record-remover');
 exports.RecordsRemover = require('./services/exposed/records-remover');

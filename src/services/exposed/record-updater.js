@@ -1,12 +1,13 @@
 const AbstractRecordService = require('./abstract-records-service');
 const ResourceDeserializer = require('../../deserializers/resource');
+const { withoutRedactedRelatedPaths } = require('./redacted-related-paths');
 
 class RecordUpdater extends AbstractRecordService {
   update(record, recordId, { redactRelatedRecords = true } = {}) {
     return new this.Implementation.ResourceUpdater(
       this.model,
       { ...this.params, recordId },
-      record,
+      withoutRedactedRelatedPaths(record),
       this.user,
       { redactRelatedRecords },
     )
