@@ -209,6 +209,18 @@ describe('services > capabilities-getter', () => {
 
       expect(result.collections[0].aggregationCapabilities.supportGroups).toBe(false);
     });
+
+    it('supports groups when a stored field sits beside a smart one', () => {
+      const result = getCapabilities(
+        [published('items', [
+          column('fullName', 'String', { isVirtual: true }),
+          column('title', 'String'),
+        ])],
+        ['items'],
+      );
+
+      expect(result.collections[0].aggregationCapabilities.supportGroups).toBe(true);
+    });
   });
 
   describe('relations', () => {
