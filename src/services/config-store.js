@@ -8,6 +8,8 @@ class ConfigStore {
     this.Implementation = null;
     this.lianaOptions = null;
     this.integrator = null;
+    // The collections of the schema sent to Forest, which the Gateway and the UI know about.
+    this.publishedCollections = null;
 
     this.logger = logger;
     this.fs = fs;

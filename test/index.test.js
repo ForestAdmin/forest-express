@@ -714,5 +714,96 @@ describe('liana > index', () => {
         expect(scope.isDone()).toBeTrue();
       });
     });
+
+    describe('when the capabilities route reads the published schema', () => {
+      // eslint-disable-next-line jest/no-hooks
+      beforeAll(() => {
+        const publishedSchema = {
+          collections: [{
+            name: 'modelFoo',
+            fields: [{
+              field: 'title', type: 'String', isFilterable: true, isSortable: true,
+            }],
+          }],
+          meta: {},
+        };
+
+        fs.writeFileSync(schemaFile, JSON.stringify(publishedSchema));
+      });
+
+      const initAndPublish = async (mockExtraModules) => {
+        nock('https://api.forestadmin.com')
+          .post('/forest/apimaps/hashcheck')
+          .reply(200, { sendSchema: false });
+        const forestExpress = mockExtraModules
+          ? resetRequireIndex(mockExtraModules).forestExpress
+          : resetRequireIndex();
+        const implementation = createFakeImplementation({
+          connections: { db1: { models: { modelFoo: { modelName: 'modelFoo' } } } },
+          schemaDir,
+        }, { SchemaAdapter: () => Promise.resolve({}) });
+        const forestApp = await forestExpress.init(implementation);
+        await forestApp._generateAndSendSchemaPromise;
+
+        return forestApp;
+      };
+
+      it('answers the collections of the published schema file', async () => {
+        const forestApp = await initAndPublish(() => {
+          // eslint-disable-next-line global-require
+          const auth = require('../src/services/auth');
+          jest.spyOn(auth, 'ensureAuthenticated').mockImplementation((req, res, next) => next());
+          return {};
+        });
+
+        const response = await request(forestApp)
+          .post('/forest/_internal/capabilities')
+          .send({ collectionNames: ['modelFoo', 'notPublished'] });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toStrictEqual({
+          agentCapabilities: {},
+          collections: [{
+            name: 'modelFoo',
+            fields: [{
+              name: 'title',
+              type: 'String',
+              operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'contains', 'not_contains', 'ends_with', 'starts_with'],
+            }],
+          }],
+          nativeQueryConnections: [],
+        });
+      });
+
+      it('answers 404 when the schema file could not be read, so the Gateway keeps synthesizing', async () => {
+        fs.writeFileSync(schemaFile, '');
+        const forestApp = await initAndPublish(() => {
+          // eslint-disable-next-line global-require
+          const auth = require('../src/services/auth');
+          jest.spyOn(auth, 'ensureAuthenticated').mockImplementation((req, res, next) => next());
+          return {};
+        });
+        fs.writeFileSync(schemaFile, JSON.stringify({
+          collections: [{ name: 'modelFoo', fields: [{ field: 'title', type: 'String' }] }],
+          meta: {},
+        }));
+
+        const response = await request(forestApp)
+          .post('/forest/_internal/capabilities')
+          .send({ collectionNames: ['modelFoo'] });
+
+        expect(response.status).toBe(404);
+      });
+
+      it('answers 401 to a request carrying no token', async () => {
+        const forestApp = await initAndPublish();
+
+        const response = await request(forestApp)
+          .post('/forest/_internal/capabilities')
+          .send({ collectionNames: ['modelFoo'] });
+
+        expect(response.status).toBe(401);
+      });
+    });
   });
 });
