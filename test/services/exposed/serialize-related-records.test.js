@@ -92,30 +92,47 @@ describe('services › exposed › serialize related records', () => {
     expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, { timezone: 'Asia/Tokyo', fields: { cards: 'holder' } });
   });
 
-  it('serializes each list with the parameters it was read with when reads overlap', async () => {
+  it.each([
+    ['in order', [0, 1]],
+    ['in reverse order', [1, 0]],
+  ])('serializes each list with the parameters it was read with when overlapping reads finish %s', async (name, order) => {
     const { deps, redactRelatedRecords } = setup();
-    const reads = [];
-    deps.configStore.Implementation.ResourcesGetter = function ResourcesGetter() {
+    const finish = [];
+    deps.configStore.Implementation.ResourcesGetter = function ResourcesGetter(m, o, { search }) {
       this.perform = () => new Promise((resolve) => {
-        reads.push(() => resolve([[shown()], []]));
+        finish.push(() => resolve([[shown()], [`${search}Field`]]));
       });
     };
+    const decorateForSearch = jest.fn();
+    deps.configStore.Implementation.RecordsDecorator = { decorateForSearch };
     const getter = new RecordsGetter(cards, user, { timezone: 'Europe/Paris' }, deps);
-    const tokyo = { timezone: 'Asia/Tokyo', fields: { cards: 'id,holderName' } };
-    const first = getter.getAll(tokyo);
-    const second = getter.getAll({ timezone: 'America/Lima', fields: { cards: 'id' } });
+    const tokyo = { timezone: 'Asia/Tokyo', search: 'a', fields: { cards: 'id,holderName' } };
+    const lima = { timezone: 'America/Lima', search: 'b', fields: { cards: 'id' } };
+    const reads = [getter.getAll(tokyo), getter.getAll(lima)];
+    finish[order[0]]();
+    await reads[order[0]];
+    finish[order[1]]();
+    const [first, second] = await Promise.all(reads);
 
-    reads[0]();
-    const records = await first;
-    redactRelatedRecords.mockImplementation(async (model, list) => {
-      reads[1]();
-      await second;
-      return list;
-    });
-    const served = await getter.serialize(records);
+    const servedFirst = await getter.serialize(first);
+    const servedSecond = await getter.serialize(second);
 
-    expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, tokyo);
-    expect(served.data[0].attributes.holderName).toBe('Ann');
+    expect(redactRelatedRecords).toHaveBeenNthCalledWith(1, cards, first, user, { timezone: 'Asia/Tokyo', fields: tokyo.fields });
+    expect(redactRelatedRecords).toHaveBeenNthCalledWith(2, cards, second, user, { timezone: 'America/Lima', fields: lima.fields });
+    expect(decorateForSearch).toHaveBeenNthCalledWith(1, first, expect.arrayContaining(['aField']), 'a');
+    expect(decorateForSearch).toHaveBeenNthCalledWith(2, second, expect.arrayContaining(['bField']), 'b');
+    expect(servedFirst.data[0].attributes.holderName).toBe('Ann');
+    expect(servedSecond.data[0].attributes.holderName).toBeUndefined();
+  });
+
+  it('serializes a list built from the last read with the parameters of that read', async () => {
+    const { deps, redactRelatedRecords } = setup({ records: [hidden(), shown()] });
+    const getter = new RecordsGetter(cards, user, { timezone: 'Europe/Paris' }, deps);
+
+    const records = await getter.getAll({ timezone: 'Asia/Tokyo' });
+    await getter.serialize(records.slice(1));
+
+    expect(redactRelatedRecords).toHaveBeenCalledWith(cards, [records[1]], user, { timezone: 'Asia/Tokyo', fields: undefined });
   });
 
   it('returns a bluebird promise', async () => {

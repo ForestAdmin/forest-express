@@ -10,7 +10,9 @@ class AbstractRecordService {
     this.model = model;
     this.user = user;
     this.params = params;
-    this.readParams = params;
+    // What each list was read with, and the last read for a list customer code built from it.
+    this.reads = new WeakMap();
+    this.lastRead = { params };
     this.configStore = configStore;
     this.modelsManager = modelsManager;
     this.excludesScope = false;
@@ -29,19 +31,18 @@ class AbstractRecordService {
   }
 
   serialize(records, meta = null) {
-    // Read before waiting for the liana: another read may replace them meanwhile.
-    const { fieldsSearched, searchValue, fieldsPerModel } = this;
+    const read = this.reads.get(records) ?? this.lastRead;
 
-    return P.resolve(recordsToServe(this, this.model, records, this.user, this.readParams))
+    return P.resolve(recordsToServe(this, this.model, records, this.user, read.params))
       .then((served) => new ResourceSerializer(
         this.Implementation,
         this.model,
         served,
         this.integrator,
         meta,
-        fieldsSearched,
-        searchValue,
-        fieldsPerModel,
+        read.fieldsSearched,
+        read.searchValue,
+        read.fieldsPerModel,
       ).perform());
   }
 }
