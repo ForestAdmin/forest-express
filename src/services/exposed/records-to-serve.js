@@ -1,4 +1,5 @@
 const logger = require('../logger');
+const { timezoneOf } = require('../../utils/request-timezone');
 
 const collectionsWarned = new Set();
 
@@ -22,13 +23,13 @@ async function recordsToServe({ configStore, modelsManager }, model, records, us
   if (!user) {
     if (!collectionsWarned.has(modelName)) {
       collectionsWarned.add(modelName);
-      logger.warn(`RecordSerializer for ${modelName} has no user: pass it as second argument to apply the scopes of related collections.`);
+      logger.warn(`Records of ${modelName} are serialized without a user: pass the user to apply the scopes of related collections.`);
     }
     return records;
   }
 
   const served = await Implementation.redactRelatedRecords(registeredModel, list, user, {
-    timezone: params?.timezone || 'UTC',
+    timezone: timezoneOf({ query: params }),
     fields: params?.fields,
   });
   return Array.isArray(records) ? served : served[0];

@@ -1,3 +1,4 @@
+const P = require('bluebird');
 const RecordCreator = require('../../../src/services/exposed/record-creator');
 const RecordGetter = require('../../../src/services/exposed/record-getter');
 const RecordSerializer = require('../../../src/services/exposed/record-serializer');
@@ -8,6 +9,7 @@ const logger = require('../../../src/services/logger');
 
 const user = { id: 1, renderingId: 2 };
 const cards = { name: 'cards' };
+const holders = { name: 'holders' };
 
 // A liana hiding the holder named Zed, on a copy of the card.
 const hideZed = async (model, records) => records
@@ -22,6 +24,9 @@ function setup({ redactRelatedRecords = jest.fn(hideZed), records = [] } = {}) {
       fields: [
         { field: 'id', type: 'Number' },
         { field: 'holder', type: 'Number', reference: 'holders.id' },
+        {
+          field: 'holderName', type: 'String', isVirtual: true, get: ({ holder }) => holder?.name,
+        },
       ],
     },
     holders: {
@@ -51,7 +56,7 @@ function setup({ redactRelatedRecords = jest.fn(hideZed), records = [] } = {}) {
       },
       lianaOptions: {},
     },
-    modelsManager: { getModelByName: (name) => (name === 'cards' ? cards : undefined) },
+    modelsManager: { getModelByName: (name) => ({ cards, holders })[name] },
   };
   return { deps, redactRelatedRecords };
 }
@@ -64,16 +69,17 @@ const holdersOf = ({ data }) => [data].flat()
 describe('services › exposed › serialize related records', () => {
   it('serves a list with the related records the liana keeps, and leaves the records read unchanged', async () => {
     const { deps, redactRelatedRecords } = setup({ records: [hidden(), shown()] });
-    const params = { timezone: 'Europe/Paris', fields: { cards: 'id,holder' } };
+    const params = { timezone: 'Europe/Paris', fields: { cards: 'id,holder,holderName' } };
     const getter = new RecordsGetter(cards, user, params, deps);
 
     const records = await getter.getAll();
     const served = await getter.serialize(records);
 
     expect(holdersOf(served)).toStrictEqual([null, '20']);
+    expect(served.data.map(({ attributes }) => attributes.holderName)).toStrictEqual([undefined, 'Ann']);
     expect(JSON.stringify(served)).not.toContain('Zed');
     expect(records[0].holder).toMatchObject({ id: 10, name: 'Zed' });
-    expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, { timezone: 'Europe/Paris', fields: { cards: 'id,holder' } });
+    expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, params);
   });
 
   it('passes the fields and timezone given to getAll over those of the request', async () => {
@@ -84,6 +90,44 @@ describe('services › exposed › serialize related records', () => {
     await getter.serialize(records);
 
     expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, { timezone: 'Asia/Tokyo', fields: { cards: 'holder' } });
+  });
+
+  it('serializes each list with the parameters it was read with when reads overlap', async () => {
+    const { deps, redactRelatedRecords } = setup();
+    const reads = [];
+    deps.configStore.Implementation.ResourcesGetter = function ResourcesGetter() {
+      this.perform = () => new Promise((resolve) => {
+        reads.push(() => resolve([[shown()], []]));
+      });
+    };
+    const getter = new RecordsGetter(cards, user, { timezone: 'Europe/Paris' }, deps);
+    const tokyo = { timezone: 'Asia/Tokyo', fields: { cards: 'id,holderName' } };
+    const first = getter.getAll(tokyo);
+    const second = getter.getAll({ timezone: 'America/Lima', fields: { cards: 'id' } });
+
+    reads[0]();
+    const records = await first;
+    redactRelatedRecords.mockImplementation(async (model, list) => {
+      reads[1]();
+      await second;
+      return list;
+    });
+    const served = await getter.serialize(records);
+
+    expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, tokyo);
+    expect(served.data[0].attributes.holderName).toBe('Ann');
+  });
+
+  it('returns a bluebird promise', async () => {
+    const { deps } = setup();
+    const params = { timezone: 'Europe/Paris' };
+    const promises = [
+      new RecordGetter(cards, user, params, deps).serialize(shown()),
+      new RecordSerializer(cards, user, params, deps).serialize(shown()),
+    ];
+
+    expect(promises).toStrictEqual([expect.any(P), expect.any(P)]);
+    await Promise.all(promises);
   });
 
   it.each([
@@ -97,6 +141,7 @@ describe('services › exposed › serialize related records', () => {
     const record = await read(service);
     const served = await service.serialize(record, { count: 1 });
 
+    expect(served.data).toMatchObject({ id: '1' });
     expect(holdersOf(served)).toStrictEqual([null]);
     expect(served.meta).toStrictEqual({ count: 1 });
     expect(record.holder).toMatchObject({ id: 10, name: 'Zed' });
@@ -142,6 +187,7 @@ describe('services › exposed › serialize related records', () => {
 
       const served = await new RecordSerializer(cards, user, undefined, deps).serialize(shown());
 
+      expect(served.data).toMatchObject({ id: '2' });
       expect(holdersOf(served)).toStrictEqual(['20']);
       expect(redactRelatedRecords).toHaveBeenCalledWith(cards, [expect.objectContaining({ id: 2 })], user, { timezone: 'UTC', fields: undefined });
     });
@@ -149,8 +195,11 @@ describe('services › exposed › serialize related records', () => {
     it('passes the registered model when given only its name', async () => {
       const { deps, redactRelatedRecords } = setup();
 
-      await new RecordSerializer({ name: 'cards' }, user, null, deps).serialize([shown()]);
+      const records = [shown()];
 
+      await new RecordSerializer({ name: 'cards' }, user, null, deps).serialize(records);
+
+      expect(redactRelatedRecords).toHaveBeenCalledWith(cards, records, user, { timezone: 'UTC', fields: undefined });
       expect(redactRelatedRecords.mock.calls[0][0]).toBe(cards);
     });
 
@@ -160,11 +209,15 @@ describe('services › exposed › serialize related records', () => {
 
       const served = await new RecordSerializer(cards, null, null, deps).serialize([hidden()]);
       await new RecordSerializer(cards, null, null, deps).serialize([hidden()]);
+      const getter = new RecordGetter(holders, null, { timezone: 'Europe/Paris' }, deps);
+      await getter.serialize({ id: 10, name: 'Zed' });
+      await getter.serialize({ id: 10, name: 'Zed' });
 
       expect(holdersOf(served)).toStrictEqual(['10']);
       expect(redactRelatedRecords).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/RecordSerializer.*cards.*user/));
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenNthCalledWith(1, 'Records of cards are serialized without a user: pass the user to apply the scopes of related collections.');
+      expect(warn).toHaveBeenNthCalledWith(2, 'Records of holders are serialized without a user: pass the user to apply the scopes of related collections.');
     });
 
     it.each([['with', user], ['without', null]])('serves a smart collection as given %s a user, without a warning', async (name, givenUser) => {

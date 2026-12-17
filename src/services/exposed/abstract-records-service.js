@@ -29,6 +29,9 @@ class AbstractRecordService {
   }
 
   serialize(records, meta = null) {
+    // Read before waiting for the liana: another read may replace them meanwhile.
+    const { fieldsSearched, searchValue, fieldsPerModel } = this;
+
     return P.resolve(recordsToServe(this, this.model, records, this.user, this.readParams))
       .then((served) => new ResourceSerializer(
         this.Implementation,
@@ -36,9 +39,9 @@ class AbstractRecordService {
         served,
         this.integrator,
         meta,
-        this.fieldsSearched,
-        this.searchValue,
-        this.fieldsPerModel,
+        fieldsSearched,
+        searchValue,
+        fieldsPerModel,
       ).perform());
   }
 }

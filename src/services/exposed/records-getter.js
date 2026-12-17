@@ -23,7 +23,6 @@ class RecordsGetter extends AbstractRecordService {
 
     // Load records
     const params = { ...this.params, ...extraParams };
-    this.readParams = params;
     // Customer code reads related records as stored; only what the agent serves is emptied.
     const getter = new ResourcesGetter(
       this.model,
@@ -33,6 +32,9 @@ class RecordsGetter extends AbstractRecordService {
       { redactRelatedRecords: false },
     );
     const [records, fieldsSearched] = await getter.perform();
+
+    // Save the parameters of the read for the scopes applied on serialization
+    this.readParams = params;
 
     // Save search value and searched fields for 'meta' generation on serialization
     // (used for search highlighting on the frontend).
