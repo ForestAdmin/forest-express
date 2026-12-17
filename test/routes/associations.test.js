@@ -3,6 +3,7 @@ const Associations = require('../../src/routes/associations');
 const Schemas = require('../../src/generators/schemas');
 const auth = require('../../src/services/auth');
 const { default: ForbiddenError } = require('../../src/utils/errors/forbidden-error');
+const { default: NotFoundError } = require('../../src/utils/errors/not-found-error');
 
 jest.mock('../../src/serializers/resource');
 
@@ -43,12 +44,16 @@ async function runGuards(route, request) {
 }
 
 function setupAssociations({
-  canExecuteSegmentQuery = true, canBrowse = true, canExport = true,
+  canExecuteSegmentQuery = true, canBrowse = true, canExport = true, ownersInScope = ['42'],
 } = {}) {
   Schemas.schemas = {
     owners: {
       name: 'owners',
-      fields: [{ field: 'vehicles', type: ['Number'], reference: 'cars.id' }],
+      primaryKeys: ['id'],
+      fields: [
+        { field: 'id', type: 'Number' },
+        { field: 'vehicles', type: ['Number'], reference: 'cars.id' },
+      ],
     },
     cars: { name: 'cars', primaryKeys: ['id'] },
   };
@@ -67,10 +72,19 @@ function setupAssociations({
   const ownersModel = { name: 'owners' };
   const serializedRecords = { data: [{ id: '7', type: 'cars' }] };
 
+  const counts = [];
   const Implementation = {
     getModelName: jest.fn((model) => model.name),
     HasManyGetter: jest.fn(() => ({ perform: () => Promise.resolve([[], null]) })),
     HasManyDissociator: jest.fn(() => ({ perform: () => Promise.resolve() })),
+    // Counts the owners an id filter names within the user's scope on owners.
+    ResourcesGetter: jest.fn((model, _opts, params) => ({
+      count: async () => {
+        counts.push({ collection: model.name, filters: JSON.parse(params.filters) });
+        const { value } = JSON.parse(params.filters);
+        return [].concat(value).map(String).filter((id) => ownersInScope.includes(id)).length;
+      },
+    })),
   };
 
   const app = {
@@ -81,7 +95,11 @@ function setupAssociations({
   };
 
   init((context) => context
-    .addInstance('modelsManager', { getModels: () => [carsModel] })
+    .addInstance('modelsManager', {
+      getModels: () => [carsModel],
+      getModelByName: (name) => [carsModel, ownersModel].find((m) => m.name === name),
+    })
+    .addInstance('configStore', { Implementation, lianaOptions: {} })
     .addInstance('authorizationService', {
       assertCanExecuteSegmentQuery, assertCanBrowse, assertCanExport,
     })
@@ -105,6 +123,7 @@ function setupAssociations({
     carsModel,
     ownersModel,
     serializedRecords,
+    counts,
   };
 }
 
@@ -116,21 +135,21 @@ describe('routes > associations', () => {
       const { app } = setupAssociations();
 
       expect(app.get).toHaveBeenCalledTimes(3);
-      expect(findRoute(app.get, `${relatedPath}.csv`)).toHaveLength(6);
-      expect(findRoute(app.get, relatedPath)).toHaveLength(5);
-      expect(findRoute(app.get, `${relatedPath}/count`)).toHaveLength(5);
+      expect(findRoute(app.get, `${relatedPath}.csv`)).toHaveLength(7);
+      expect(findRoute(app.get, relatedPath)).toHaveLength(6);
+      expect(findRoute(app.get, `${relatedPath}/count`)).toHaveLength(6);
       expect(findRoute(app.delete, relatedPath)).toHaveLength(7);
       expect(app.delete).toHaveBeenCalledTimes(1);
       expect(findRoute(app.post, relatedPath)).toHaveLength(7);
       expect(findRoute(app.put, `${relatedPath}/:recordIndex`)).toHaveLength(5);
-      expect(typeof findRoute(app.get, relatedPath).at(-2)).toBe('function');
+      expect(typeof findRoute(app.get, relatedPath).at(-3)).toBe('function');
     });
 
     it('checks the segment query permission of the related collection on the list route', async () => {
       expect.assertions(2);
 
       const { app, assertCanExecuteSegmentQuery } = setupAssociations();
-      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-2);
+      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-3);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -145,7 +164,7 @@ describe('routes > associations', () => {
       expect.assertions(3);
 
       const { app, Implementation } = setupAssociations({ canExecuteSegmentQuery: false });
-      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-2);
+      const segmentQueryMiddleware = findRoute(app.get, relatedPath).at(-3);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -161,7 +180,7 @@ describe('routes > associations', () => {
       expect.assertions(2);
 
       const { app, assertCanExecuteSegmentQuery } = setupAssociations();
-      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}/count`).at(-2);
+      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}/count`).at(-3);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -178,7 +197,7 @@ describe('routes > associations', () => {
       const { app, assertCanExecuteSegmentQuery } = setupAssociations(
         { canExecuteSegmentQuery: false },
       );
-      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}.csv`).at(-2);
+      const segmentQueryMiddleware = findRoute(app.get, `${relatedPath}.csv`).at(-3);
 
       const error = await executeMiddleware(
         segmentQueryMiddleware,
@@ -244,16 +263,17 @@ describe('routes > associations', () => {
       const {
         app, Implementation, carsModel, ownersModel, serializedRecords,
       } = setupAssociations();
-      const [, authMiddleware, browseMiddleware, segmentQueryMiddleware, listHandler] = findRoute(
-        app.get,
-        relatedPath,
-      );
+      const [
+        , authMiddleware, browseMiddleware, segmentQueryMiddleware, parentScopeMiddleware,
+        listHandler,
+      ] = findRoute(app.get, relatedPath);
       const request = buildRequest({ query: { segmentQuery } });
       const response = { send: jest.fn() };
 
       await new Promise((resolve) => { authMiddleware(request, response, resolve); });
       await new Promise((resolve) => { browseMiddleware(request, response, resolve); });
       await new Promise((resolve) => { segmentQueryMiddleware(request, response, resolve); });
+      await new Promise((resolve) => { parentScopeMiddleware(request, response, resolve); });
       await listHandler(request, response, jest.fn());
 
       expect(Implementation.HasManyGetter).toHaveBeenCalledOnce();
@@ -316,6 +336,52 @@ describe('routes > associations', () => {
       expect(result).toStrictEqual({ passed: true });
       expect(assertCanBrowse).toHaveBeenCalledWith(user, 'cars', null);
       expect(assertCanExport).not.toHaveBeenCalled();
+    });
+
+    it.each(readRoutes)('answers 404 on the related %s route when the parent record is outside the scope', async (_label, routePath) => {
+      expect.assertions(3);
+      const { app, counts } = setupAssociations({ ownersInScope: ['43'] });
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result.error).toBeInstanceOf(NotFoundError);
+      expect(result.error.status).toBe(404);
+      expect(counts).toStrictEqual([
+        { collection: 'owners', filters: { field: 'id', operator: 'in', value: ['42'] } },
+      ]);
+    });
+
+    it.each(readRoutes)('reaches the related %s handler when the parent record is in the scope', async (_label, routePath) => {
+      expect.assertions(2);
+      const { app, counts } = setupAssociations({ ownersInScope: ['42'] });
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result).toStrictEqual({ passed: true });
+      expect(counts).toStrictEqual([
+        { collection: 'owners', filters: { field: 'id', operator: 'in', value: ['42'] } },
+      ]);
+    });
+
+    it.each(readRoutes)('answers 403 on the related %s route before reading the parent record when the role cannot browse', async (_label, routePath) => {
+      expect.assertions(2);
+      const { app, counts } = setupAssociations({ canBrowse: false, ownersInScope: [] });
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect(counts).toStrictEqual([]);
+    });
+
+    it.each(readRoutes)('reaches the related %s handler without reading a virtual parent collection', async (_label, routePath) => {
+      expect.assertions(2);
+      const { app, counts } = setupAssociations({ ownersInScope: [] });
+      Schemas.schemas.owners.isVirtual = true;
+
+      const result = await runGuards(findRoute(app.get, routePath), buildRequest());
+
+      expect(result).toStrictEqual({ passed: true });
+      expect(counts).toStrictEqual([]);
     });
   });
 });
