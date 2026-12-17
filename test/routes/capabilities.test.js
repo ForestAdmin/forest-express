@@ -23,7 +23,21 @@ const PUBLISHED_COLLECTIONS = [
   { name: 'invoices', fields: [{ field: 'id', type: 'Number', isFilterable: false }] },
 ];
 
-const NO_COLLECTION = { agentCapabilities: {}, collections: [], nativeQueryConnections: [] };
+const NO_AGENT_FLAG = {
+  canUseProjectionOnGetOne: false,
+  canUseProjectionViaHeader: false,
+  canUseProjectionViaHeaderOnList: false,
+  canUseMultipleFieldsProjectionOnRelation: false,
+  canUseAuditTrail: false,
+  canUseAuditTrailTimeline: false,
+  canSortAuditTrailTimeline: false,
+  checksRelationReadPermissions: false,
+  canUseNestedConditionTree: false,
+};
+
+const NO_COLLECTION = {
+  agentCapabilities: NO_AGENT_FLAG, collections: [], nativeQueryConnections: [],
+};
 
 // The liana's own JWT middleware sets `request.user` from a valid token; this stands in for it.
 function createApp({ authenticated = true, publishedCollections = PUBLISHED_COLLECTIONS } = {}) {
@@ -64,7 +78,7 @@ describe('routes > capabilities', () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toStrictEqual({
-        agentCapabilities: {},
+        agentCapabilities: NO_AGENT_FLAG,
         collections: [
           {
             name: 'users',
@@ -73,10 +87,14 @@ describe('routes > capabilities', () => {
                 name: 'email',
                 type: 'String',
                 operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'contains', 'not_contains', 'ends_with', 'starts_with'],
+                isGroupable: true,
                 sortable: false,
               },
-              { name: 'company', type: 'ManyToOne' },
+              { name: 'company', type: 'ManyToOne', isGroupable: true },
             ],
+            aggregationCapabilities: {
+              supportGroups: true, supportedDateOperations: ['Year', 'Month', 'Week', 'Day'],
+            },
           },
         ],
         nativeQueryConnections: [],

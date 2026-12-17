@@ -32,21 +32,50 @@ function operatorsOf(field) {
   return [...(OPERATORS_BY_TYPE.get(field.type) || [])];
 }
 
+// The v2 agent's keys, each true only once both Node lianas are known to honour it.
+const AGENT_CAPABILITIES = {
+  canUseProjectionOnGetOne: false,
+  canUseProjectionViaHeader: false,
+  canUseProjectionViaHeaderOnList: false,
+  canUseMultipleFieldsProjectionOnRelation: false,
+  canUseAuditTrail: false,
+  canUseAuditTrailTimeline: false,
+  canSortAuditTrailTimeline: false,
+  checksRelationReadPermissions: false,
+  canUseNestedConditionTree: false,
+};
+
+// The time ranges both Node lianas' line charts group dates by.
+const SUPPORTED_DATE_OPERATIONS = ['Year', 'Month', 'Week', 'Day'];
+
+// A smart field or relationship is computed by the agent, so the database cannot group by it.
+function isGroupable(field) {
+  return field.isVirtual !== true;
+}
+
+// `sortable` is not in the v2 answer: the Gateway reads it to refuse a sort the liana cannot run.
 function withSortability(capability, field) {
   return field.isSortable === false ? { ...capability, sortable: false } : capability;
 }
 
-// Only columns and BelongsTo relations carry capabilities, as in the v2 agent.
+// Only columns and BelongsTo relations carry capabilities, in the v2 agent's shape.
 function fieldCapability(field) {
   if (!field || typeof field.field !== 'string') return null;
 
   if (field.relationship) {
     if (field.relationship !== 'BelongsTo') return null;
 
-    return withSortability({ name: field.field, type: 'ManyToOne' }, field);
+    const relation = { name: field.field, type: 'ManyToOne', isGroupable: isGroupable(field) };
+
+    return withSortability(relation, field);
   }
 
-  const column = { name: field.field, type: field.type, operators: operatorsOf(field) };
+  const column = {
+    name: field.field,
+    type: field.type,
+    operators: operatorsOf(field),
+    isGroupable: isGroupable(field),
+  };
 
   return withSortability(column, field);
 }
@@ -61,12 +90,24 @@ function getCapabilities(publishedCollections, collectionNames) {
 
   const collections = publishedCollections
     .filter((collection) => collection && requested.has(collection.name))
-    .map((collection) => ({
-      name: collection.name,
-      fields: (collection.fields || []).map(fieldCapability).filter(Boolean),
-    }));
+    .map((collection) => {
+      const fields = (collection.fields || []).map(fieldCapability).filter(Boolean);
 
-  return { agentCapabilities: {}, collections, nativeQueryConnections: [] };
+      return {
+        name: collection.name,
+        fields,
+        aggregationCapabilities: {
+          supportGroups: fields.some((field) => field.isGroupable),
+          supportedDateOperations: [...SUPPORTED_DATE_OPERATIONS],
+        },
+      };
+    });
+
+  return {
+    agentCapabilities: { ...AGENT_CAPABILITIES },
+    collections,
+    nativeQueryConnections: [],
+  };
 }
 
 module.exports = { getCapabilities };

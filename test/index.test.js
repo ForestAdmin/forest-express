@@ -764,14 +764,28 @@ describe('liana > index', () => {
 
         expect(response.status).toBe(200);
         expect(response.body).toStrictEqual({
-          agentCapabilities: {},
+          agentCapabilities: {
+            canUseProjectionOnGetOne: false,
+            canUseProjectionViaHeader: false,
+            canUseProjectionViaHeaderOnList: false,
+            canUseMultipleFieldsProjectionOnRelation: false,
+            canUseAuditTrail: false,
+            canUseAuditTrailTimeline: false,
+            canSortAuditTrailTimeline: false,
+            checksRelationReadPermissions: false,
+            canUseNestedConditionTree: false,
+          },
           collections: [{
             name: 'modelFoo',
             fields: [{
               name: 'title',
               type: 'String',
               operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'contains', 'not_contains', 'ends_with', 'starts_with'],
+              isGroupable: true,
             }],
+            aggregationCapabilities: {
+              supportGroups: true, supportedDateOperations: ['Year', 'Month', 'Week', 'Day'],
+            },
           }],
           nativeQueryConnections: [],
         });
@@ -840,9 +854,11 @@ describe('liana > index', () => {
             .send({ collectionNames: ['modelFoo'] });
 
           expect(response.status).toBe(200);
-          expect(response.body.collections).toStrictEqual([{
-            name: 'modelFoo',
-            fields: [{ name: 'title', type: 'Boolean', operators: ['blank', 'equal', 'not_equal', 'present', 'in'] }],
+          expect(response.body.collections[0].fields).toStrictEqual([{
+            name: 'title',
+            type: 'Boolean',
+            operators: ['blank', 'equal', 'not_equal', 'present', 'in'],
+            isGroupable: true,
           }]);
         });
 
@@ -863,13 +879,11 @@ describe('liana > index', () => {
               .send({ collectionNames: ['modelFoo'] });
 
             expect(response.status).toBe(200);
-            expect(response.body.collections).toStrictEqual([{
-              name: 'modelFoo',
-              fields: [{
-                name: 'title',
-                type: 'Number',
-                operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'greater_than', 'less_than'],
-              }],
+            expect(response.body.collections[0].fields).toStrictEqual([{
+              name: 'title',
+              type: 'Number',
+              operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'greater_than', 'less_than'],
+              isGroupable: true,
             }]);
           } finally {
             fs.writeFileSync(schemaFile, fixture);

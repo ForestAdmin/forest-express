@@ -25,14 +25,28 @@ function published(name, fields) {
   return { name, fields };
 }
 
+const V1_AGGREGATION_CAPABILITIES = {
+  supportGroups: true, supportedDateOperations: ['Year', 'Month', 'Week', 'Day'],
+};
+
 function fieldsOf(result, collectionName) {
   return result.collections.find((collection) => collection.name === collectionName).fields;
 }
 
 describe('services > capabilities-getter', () => {
   describe('agentCapabilities', () => {
-    it('advertises no agent flag, so every v2 flag reads as unsupported', () => {
-      expect(getCapabilities([], []).agentCapabilities).toStrictEqual({});
+    it('answers every v2 agent flag as unsupported until both lianas honour it', () => {
+      expect(getCapabilities([], []).agentCapabilities).toStrictEqual({
+        canUseProjectionOnGetOne: false,
+        canUseProjectionViaHeader: false,
+        canUseProjectionViaHeaderOnList: false,
+        canUseMultipleFieldsProjectionOnRelation: false,
+        canUseAuditTrail: false,
+        canUseAuditTrailTimeline: false,
+        canSortAuditTrailTimeline: false,
+        checksRelationReadPermissions: false,
+        canUseNestedConditionTree: false,
+      });
     });
 
     it('announces no native query connection', () => {
@@ -55,9 +69,13 @@ describe('services > capabilities-getter', () => {
     it('leaves out a requested name the agent did not publish', () => {
       const result = getCapabilities(collections, ['users', 'secrets']);
 
-      expect(result.collections).toStrictEqual([
-        { name: 'users', fields: [{ name: 'id', type: 'Number', operators: NUMBER_OPERATORS }] },
-      ]);
+      expect(result.collections).toStrictEqual([{
+        name: 'users',
+        fields: [{
+          name: 'id', type: 'Number', operators: NUMBER_OPERATORS, isGroupable: true,
+        }],
+        aggregationCapabilities: V1_AGGREGATION_CAPABILITIES,
+      }]);
     });
 
     it('answers no collection when collectionNames is missing', () => {
@@ -83,7 +101,11 @@ describe('services > capabilities-getter', () => {
     it('answers a collection that publishes no fields with an empty field list', () => {
       const result = getCapabilities([{ name: 'empty' }], ['empty']);
 
-      expect(result.collections).toStrictEqual([{ name: 'empty', fields: [] }]);
+      expect(result.collections).toStrictEqual([{
+        name: 'empty',
+        fields: [],
+        aggregationCapabilities: { supportGroups: false, supportedDateOperations: ['Year', 'Month', 'Week', 'Day'] },
+      }]);
     });
   });
 
@@ -104,7 +126,9 @@ describe('services > capabilities-getter', () => {
     ])('answers the operators the Gateway synthesizes for a %s column', (type, operators) => {
       const result = getCapabilities([published('items', [column('value', type)])], ['items']);
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'value', type, operators }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'value', type, operators, isGroupable: true,
+      }]);
     });
 
     it('answers no operator on a column published as not filterable', () => {
@@ -113,34 +137,44 @@ describe('services > capabilities-getter', () => {
         ['items'],
       );
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'title', type: 'String', operators: [] }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'title', type: 'String', operators: [], isGroupable: true,
+      }]);
     });
 
     it('answers no operator on an array column, keeping its published type', () => {
       const result = getCapabilities([published('items', [column('tags', ['String'])])], ['items']);
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'tags', type: ['String'], operators: [] }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'tags', type: ['String'], operators: [], isGroupable: true,
+      }]);
     });
 
     it('answers no operator on a column of an unknown type', () => {
       const result = getCapabilities([published('items', [column('shape', 'Polygon')])], ['items']);
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'shape', type: 'Polygon', operators: [] }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'shape', type: 'Polygon', operators: [], isGroupable: true,
+      }]);
     });
 
     it('answers no operator on a type named like an Object prototype member', () => {
       const result = getCapabilities([published('items', [column('odd', 'constructor')])], ['items']);
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'odd', type: 'constructor', operators: [] }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'odd', type: 'constructor', operators: [], isGroupable: true,
+      }]);
     });
 
-    it('answers the operators of a filterable smart field like any column', () => {
+    it('answers the operators of a filterable smart field, which cannot be grouped by', () => {
       const result = getCapabilities(
         [published('items', [column('fullName', 'String', { isVirtual: true })])],
         ['items'],
       );
 
-      expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'fullName', type: 'String', operators: STRING_OPERATORS }]);
+      expect(fieldsOf(result, 'items')).toStrictEqual([{
+        name: 'fullName', type: 'String', operators: STRING_OPERATORS, isGroupable: false,
+      }]);
     });
   });
 
@@ -153,9 +187,27 @@ describe('services > capabilities-getter', () => {
 
       expect(fieldsOf(result, 'items')).toStrictEqual([
         {
-          name: 'title', type: 'String', operators: STRING_OPERATORS, sortable: false,
+          name: 'title', type: 'String', operators: STRING_OPERATORS, isGroupable: true, sortable: false,
         },
       ]);
+    });
+  });
+
+  describe('aggregations', () => {
+    it('supports groups and the date groupings both lianas chart by', () => {
+      const result = getCapabilities([published('items', [column('id', 'Number')])], ['items']);
+
+      expect(result.collections[0].aggregationCapabilities)
+        .toStrictEqual(V1_AGGREGATION_CAPABILITIES);
+    });
+
+    it('supports no group when every field is a smart field', () => {
+      const result = getCapabilities(
+        [published('items', [column('fullName', 'String', { isVirtual: true })])],
+        ['items'],
+      );
+
+      expect(result.collections[0].aggregationCapabilities.supportGroups).toBe(false);
     });
   });
 
@@ -166,7 +218,7 @@ describe('services > capabilities-getter', () => {
         ['books'],
       );
 
-      expect(fieldsOf(result, 'books')).toStrictEqual([{ name: 'author', type: 'ManyToOne' }]);
+      expect(fieldsOf(result, 'books')).toStrictEqual([{ name: 'author', type: 'ManyToOne', isGroupable: true }]);
     });
 
     it('marks a BelongsTo relation published as not sortable with sortable false', () => {
@@ -175,7 +227,18 @@ describe('services > capabilities-getter', () => {
         ['books'],
       );
 
-      expect(fieldsOf(result, 'books')).toStrictEqual([{ name: 'author', type: 'ManyToOne', sortable: false }]);
+      expect(fieldsOf(result, 'books')).toStrictEqual([{
+        name: 'author', type: 'ManyToOne', isGroupable: true, sortable: false,
+      }]);
+    });
+
+    it('marks a smart BelongsTo relation as not groupable', () => {
+      const result = getCapabilities(
+        [published('books', [column('author', 'Number', { relationship: 'BelongsTo', isVirtual: true })])],
+        ['books'],
+      );
+
+      expect(fieldsOf(result, 'books')).toStrictEqual([{ name: 'author', type: 'ManyToOne', isGroupable: false }]);
     });
 
     it.each(['HasMany', 'HasOne', 'BelongsToMany'])('leaves out a %s relation', (relationship) => {
@@ -184,7 +247,9 @@ describe('services > capabilities-getter', () => {
         ['authors'],
       );
 
-      expect(fieldsOf(result, 'authors')).toStrictEqual([{ name: 'id', type: 'Number', operators: NUMBER_OPERATORS }]);
+      expect(fieldsOf(result, 'authors')).toStrictEqual([{
+        name: 'id', type: 'Number', operators: NUMBER_OPERATORS, isGroupable: true,
+      }]);
     });
   });
 
@@ -194,6 +259,8 @@ describe('services > capabilities-getter', () => {
       ['items'],
     );
 
-    expect(fieldsOf(result, 'items')).toStrictEqual([{ name: 'id', type: 'Number', operators: NUMBER_OPERATORS }]);
+    expect(fieldsOf(result, 'items')).toStrictEqual([{
+      name: 'id', type: 'Number', operators: NUMBER_OPERATORS, isGroupable: true,
+    }]);
   });
 });
