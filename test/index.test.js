@@ -731,10 +731,12 @@ describe('liana > index', () => {
         fs.writeFileSync(schemaFile, JSON.stringify(publishedSchema));
       });
 
-      const initAndPublish = async (mockExtraModules, adaptedSchema = {}) => {
-        nock('https://api.forestadmin.com')
-          .post('/forest/apimaps/hashcheck')
-          .reply(200, { sendSchema: false });
+      const initAndPublish = async (mockExtraModules, adaptedSchema = {}, sendsSchema = true) => {
+        if (sendsSchema) {
+          nock('https://api.forestadmin.com')
+            .post('/forest/apimaps/hashcheck')
+            .reply(200, { sendSchema: false });
+        }
         const forestExpress = mockExtraModules
           ? resetRequireIndex(mockExtraModules).forestExpress
           : resetRequireIndex();
@@ -817,13 +819,12 @@ describe('liana > index', () => {
               const auth = require('../src/services/auth');
               jest.spyOn(auth, 'ensureAuthenticated').mockImplementation((req, res, next) => next());
               return {};
-            }, adaptedSchema);
+            }, adaptedSchema, false);
           } finally {
             Object.entries(previous).forEach(([key, value]) => {
               if (value === undefined) delete process.env[key];
               else process.env[key] = value;
             });
-            nock.cleanAll();
           }
         };
 
@@ -846,16 +847,33 @@ describe('liana > index', () => {
         });
 
         it('answers the collections it generates in development', async () => {
-          const forestApp = await initWithEnv({ NODE_ENV: 'development' }, {
-            name: 'modelFoo', fields: [{ field: 'title', type: 'String' }],
-          });
+          const fixture = fs.readFileSync(schemaFile);
+          try {
+            fs.writeFileSync(schemaFile, JSON.stringify({
+              collections: [{ name: 'modelFoo', fields: [{ field: 'title', type: 'Boolean' }] }],
+              meta: {},
+            }));
+            const forestApp = await initWithEnv(
+              { NODE_ENV: 'development', FOREST_DISABLE_AUTO_SCHEMA_APPLY: 'true' },
+              { name: 'modelFoo', fields: [{ field: 'title', type: 'Number' }] },
+            );
 
-          const response = await request(forestApp)
-            .post('/forest/_internal/capabilities')
-            .send({ collectionNames: ['modelFoo'] });
+            const response = await request(forestApp)
+              .post('/forest/_internal/capabilities')
+              .send({ collectionNames: ['modelFoo'] });
 
-          expect(response.status).toBe(200);
-          expect(response.body.collections.map(({ name }) => name)).toStrictEqual(['modelFoo']);
+            expect(response.status).toBe(200);
+            expect(response.body.collections).toStrictEqual([{
+              name: 'modelFoo',
+              fields: [{
+                name: 'title',
+                type: 'Number',
+                operators: ['blank', 'equal', 'not_equal', 'present', 'in', 'greater_than', 'less_than'],
+              }],
+            }]);
+          } finally {
+            fs.writeFileSync(schemaFile, fixture);
+          }
         });
       });
     });
