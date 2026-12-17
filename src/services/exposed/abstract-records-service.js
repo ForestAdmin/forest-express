@@ -1,5 +1,7 @@
+const P = require('bluebird');
 const { inject } = require('@forestadmin/context');
 const ResourceSerializer = require('../../serializers/resource');
+const recordsToServe = require('./records-to-serve');
 
 class AbstractRecordService {
   constructor(model, user, params, { configStore, modelsManager } = inject()) {
@@ -8,6 +10,7 @@ class AbstractRecordService {
     this.model = model;
     this.user = user;
     this.params = params;
+    this.readParams = params;
     this.configStore = configStore;
     this.modelsManager = modelsManager;
     this.excludesScope = false;
@@ -26,16 +29,17 @@ class AbstractRecordService {
   }
 
   serialize(records, meta = null) {
-    return new ResourceSerializer(
-      this.Implementation,
-      this.model,
-      records,
-      this.integrator,
-      meta,
-      this.fieldsSearched,
-      this.searchValue,
-      this.fieldsPerModel,
-    ).perform();
+    return P.resolve(recordsToServe(this, this.model, records, this.user, this.readParams))
+      .then((served) => new ResourceSerializer(
+        this.Implementation,
+        this.model,
+        served,
+        this.integrator,
+        meta,
+        this.fieldsSearched,
+        this.searchValue,
+        this.fieldsPerModel,
+      ).perform());
   }
 }
 

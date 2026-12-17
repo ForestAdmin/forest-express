@@ -23,6 +23,7 @@ class RecordsGetter extends AbstractRecordService {
 
     // Load records
     const params = { ...this.params, ...extraParams };
+    this.readParams = params;
     // Customer code reads related records as stored; only what the agent serves is emptied.
     const getter = new ResourcesGetter(
       this.model,
