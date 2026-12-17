@@ -95,11 +95,11 @@ describe('services > csv-exporter', () => {
         await expect(exportOwner({ id: 7, companyId: 3 }, 'companyId')).resolves.toBe('1,3\n');
       });
 
-      it('should leave the cell blank when the field is empty', async () => {
-        await expect(exportOwner({ id: 7, companyId: null }, 'companyId')).resolves.toBe('1,\n');
+      it.each([null, undefined, 0, false, ''])('should leave the cell blank when the field holds %p', async (companyId) => {
+        await expect(exportOwner({ id: 7, companyId }, 'companyId')).resolves.toBe('1,\n');
       });
 
-      it('should write its id when the record does not hold the field', async () => {
+      it('should write the id the record holds under its other name', async () => {
         await expect(exportOwner({ _id: 7 }, 'id')).resolves.toBe('1,7\n');
       });
 
