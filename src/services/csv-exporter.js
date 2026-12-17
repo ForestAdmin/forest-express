@@ -18,11 +18,12 @@ function CSVExporter(params, response, modelName, recordsExporter) {
     let value;
     if (params.fields[attribute]) {
       if (record[attribute]) {
-        value = record[attribute][params.fields[attribute]];
-        // An empty field is exported blank, but an id may be held under its other name.
-        if (!value && ['id', '_id'].includes(params.fields[attribute])) {
-          // eslint-disable-next-line no-underscore-dangle
-          value = record[attribute].id || record[attribute]._id;
+        // An empty field is exported blank: the id only stands for a field the record lacks.
+        if (record[attribute][params.fields[attribute]] !== undefined) {
+          value = record[attribute][params.fields[attribute]];
+        } else {
+          // eslint-disable-next-line
+              value = record[attribute].id || record[attribute]._id;
         }
       }
     } else {

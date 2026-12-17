@@ -95,12 +95,12 @@ describe('services > csv-exporter', () => {
         await expect(exportOwner({ id: 7, companyId: 3 }, 'companyId')).resolves.toBe('1,3\n');
       });
 
-      it.each([null, undefined, 0, false, ''])('should leave the cell blank when the field holds %p', async (companyId) => {
+      it.each([null, 0, false, ''])('should leave the cell blank when the field holds %p', async (companyId) => {
         await expect(exportOwner({ id: 7, companyId }, 'companyId')).resolves.toBe('1,\n');
       });
 
-      it('should write the id the record holds under its other name', async () => {
-        await expect(exportOwner({ _id: 7 }, 'id')).resolves.toBe('1,7\n');
+      it.each([[{ _id: 7 }, 'id'], [{ id: 7 }, 'companyId']])('should write the id of %p when it does not hold %p', async (owner, field) => {
+        await expect(exportOwner(owner, field)).resolves.toBe('1,7\n');
       });
 
       it('should leave the cell blank when there is no related record', async () => {
