@@ -384,4 +384,17 @@ describe('routes > associations', () => {
       expect(counts).toStrictEqual([]);
     });
   });
+
+  describe('has-many related csv export', () => {
+    it('hands the error to next when the exporter cannot be built', async () => {
+      const { app, Implementation } = setupAssociations();
+      const error = new Error('exporter unavailable');
+      jest.spyOn(Implementation, 'ResourcesExporter').mockImplementation(() => { throw error; });
+      const next = jest.fn();
+
+      await findRoute(app.get, `${relatedPath}.csv`).at(-1)(buildRequest(), {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+  });
 });

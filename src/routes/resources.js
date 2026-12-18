@@ -49,17 +49,19 @@ module.exports = function Resources(app, model, { configStore } = inject()) {
   };
 
   this.exportCSV = async (request, response, next) => {
-    const params = request.query;
-    const recordsExporter = new Implementation.ResourcesExporter(
-      model,
-      lianaOptions,
-      params,
-      null,
-      request.user,
-    );
-    return new CSVExporter(params, response, modelName, recordsExporter)
-      .perform()
-      .catch(next);
+    try {
+      const params = request.query;
+      const recordsExporter = new Implementation.ResourcesExporter(
+        model,
+        lianaOptions,
+        params,
+        null,
+        request.user,
+      );
+      return await new CSVExporter(params, response, modelName, recordsExporter).perform();
+    } catch (e) {
+      return next(e);
+    }
   };
 
   this.get = (request, response, next) =>
@@ -104,31 +106,28 @@ module.exports = function Resources(app, model, { configStore } = inject()) {
     const params = { timezone: request.query.timezone, ...request.params };
     return new ResourceDeserializer(Implementation, model, request.body, false)
       .perform()
-      .then((record) => {
-        new Implementation.ResourceUpdater(model, params, record, request.user)
-          .perform()
-          .then((updatedRecord) => new ResourceSerializer(
-            Implementation,
-            model,
-            updatedRecord,
-            integrator,
-          ).perform())
-          .then((updatedRecord) => {
-            response.send(updatedRecord);
-            return updatedRecord;
-          })
-          .catch(next);
-      });
+      .then((record) => new Implementation.ResourceUpdater(model, params, record, request.user)
+        .perform())
+      .then((updatedRecord) => new ResourceSerializer(
+        Implementation,
+        model,
+        updatedRecord,
+        integrator,
+      ).perform())
+      .then((updatedRecord) => {
+        response.send(updatedRecord);
+        return updatedRecord;
+      })
+      .catch(next);
   };
 
   this.remove = async (request, response, next) => {
-    const remover = new Implementation.ResourceRemover(
-      model,
-      { ...request.query, recordId: request.params.recordId },
-      request.user,
-    );
-
     try {
+      const remover = new Implementation.ResourceRemover(
+        model,
+        { ...request.query, recordId: request.params.recordId },
+        request.user,
+      );
       await remover.perform();
       response.status(204).send();
     } catch (e) {

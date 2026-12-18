@@ -54,6 +54,55 @@ describe('routes > stats', () => {
       const resMockParameters = res.send.mock.calls[0][0];
       expect(resMockParameters.data.attributes.value.value).toBe(5);
     });
+    describe('when the chart cannot be served', () => {
+      const model = { name: 'book' };
+      const req = {
+        query: { timezone: 'Europe/Paris' },
+        user: { renderingId: 1, id: 10 },
+        body: { type: 'Pie', aggregator: 'Count' },
+      };
+
+      it('hands the error to next when the stat getter cannot be built', async () => {
+        const error = new TypeError('groupByFieldName is missing');
+        const Implementation = {
+          getModelName: jest.fn(() => 'books'),
+          PieStatGetter: jest.fn(() => { throw error; }),
+        };
+        chartHandler.getChartWithContextInjected.mockResolvedValue({});
+        const next = jest.fn();
+
+        await new Stats({}, model, Implementation).get(req, { send: jest.fn() }, next);
+
+        expect(next).toHaveBeenCalledOnceWith(error);
+      });
+
+      it('hands the error to next when the chart cannot be read', async () => {
+        const error = new Error('chart unreadable');
+        const Implementation = { getModelName: jest.fn(() => 'books'), PieStatGetter: jest.fn() };
+        chartHandler.getChartWithContextInjected.mockRejectedValue(error);
+        const next = jest.fn();
+
+        await new Stats({}, model, Implementation).get(req, { send: jest.fn() }, next);
+
+        expect(next).toHaveBeenCalledOnceWith(error);
+        expect(Implementation.PieStatGetter).not.toHaveBeenCalled();
+      });
+
+      it('answers 400 Chart type not found on a chart type with no stat getter', async () => {
+        const Implementation = { getModelName: jest.fn(() => 'books') };
+        chartHandler.getChartWithContextInjected.mockResolvedValue({});
+        const next = jest.fn();
+        const res = { send: jest.fn() };
+        jest.spyOn(res, 'status').mockImplementation(() => res);
+
+        await new Stats({}, model, Implementation)
+          .get({ ...req, body: { type: 'Unknown' } }, res, next);
+
+        expect(res.status).toHaveBeenCalledOnceWith(400);
+        expect(res.send).toHaveBeenCalledOnceWith({ error: 'Chart type not found.' });
+        expect(next).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('.getWithLiveQuery', () => {

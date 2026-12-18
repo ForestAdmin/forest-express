@@ -284,4 +284,55 @@ describe('routes > resources', () => {
       expect(configStore.Implementation.ResourcesRemover).not.toHaveBeenCalled();
     });
   });
+
+  describe('when a handler cannot build what it runs', () => {
+    const model = { name: 'book' };
+    const req = {
+      params: { recordId: '1' },
+      query: { timezone: 'Europe/Paris' },
+      user: { renderingId: 1 },
+      body: {},
+    };
+
+    function setupResources(implementation) {
+      init((context) => context.addInstance('configStore', {
+        Implementation: { getModelName: jest.fn(() => 'books'), ...implementation },
+        lianaOptions: {},
+      }));
+      return new Resources({}, model, inject());
+    }
+
+    it('hands the error of the csv export to next', async () => {
+      const error = new Error('exporter unavailable');
+      const subject = setupResources({ ResourcesExporter: jest.fn(() => { throw error; }) });
+      const next = jest.fn();
+
+      await subject.exportCSV(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of the record removal to next', async () => {
+      const error = new Error('remover unavailable');
+      const subject = setupResources({ ResourceRemover: jest.fn(() => { throw error; }) });
+      const next = jest.fn();
+
+      await subject.remove(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of a record update it cannot read to next', async () => {
+      const error = new Error('body unreadable');
+      const subject = setupResources({ ResourceUpdater: jest.fn() });
+      ResourceDeserializer.mockImplementation(function FailingDeserializer() {
+        this.perform = () => Promise.reject(error);
+      });
+      const next = jest.fn();
+
+      await subject.update(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+  });
 });
