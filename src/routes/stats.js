@@ -57,7 +57,7 @@ module.exports = function Stats(app, model, Implementation, opts) {
         const StatGetter = Implementation[`${statGetterType}StatGetter`];
 
         if (!StatGetter) {
-          return response.status(400).send({ error: 'Chart type not found.' });
+          return next(Object.assign(new Error('Chart type not found.'), { status: 400 }));
         }
 
         promise = new StatGetter(model, params, opts, request.user).perform();

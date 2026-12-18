@@ -312,6 +312,22 @@ describe('routes > resources', () => {
       expect(next).toHaveBeenCalledOnceWith(error);
     });
 
+    it('hands the error of a failed csv export to next', async () => {
+      const error = new Error('export failed');
+      const subject = setupResources({
+        ResourcesExporter: jest.fn(() => ({ perform: () => Promise.reject(error) })),
+      });
+      const next = jest.fn();
+      const response = { setHeader: jest.fn(), write: jest.fn() };
+
+      await subject.exportCSV({
+        ...req,
+        query: { filename: 'books', header: 'id', fields: { books: 'id' } },
+      }, response, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
     it('hands the error of the record removal to next', async () => {
       const error = new Error('remover unavailable');
       const subject = setupResources({ ResourceRemover: jest.fn(() => { throw error; }) });
@@ -327,6 +343,21 @@ describe('routes > resources', () => {
       const subject = setupResources({ ResourceUpdater: jest.fn() });
       ResourceDeserializer.mockImplementation(function FailingDeserializer() {
         this.perform = () => Promise.reject(error);
+      });
+      const next = jest.fn();
+
+      await subject.update(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of a record update that fails to save to next', async () => {
+      const error = new Error('update failed');
+      const subject = setupResources({
+        ResourceUpdater: jest.fn(() => ({ perform: () => Promise.reject(error) })),
+      });
+      ResourceDeserializer.mockImplementation(function Deserializer() {
+        this.perform = () => Promise.resolve({ id: 1 });
       });
       const next = jest.fn();
 
