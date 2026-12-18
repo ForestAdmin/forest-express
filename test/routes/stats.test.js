@@ -88,19 +88,33 @@ describe('routes > stats', () => {
         expect(Implementation.PieStatGetter).not.toHaveBeenCalled();
       });
 
-      it('answers 400 Chart type not found on a chart type with no stat getter', async () => {
+      it('hands the error to next when the stat getter query fails', async () => {
+        const error = new Error('query failed');
+        const Implementation = {
+          getModelName: jest.fn(() => 'books'),
+          PieStatGetter: jest.fn(() => ({ perform: () => Promise.reject(error) })),
+        };
+        chartHandler.getChartWithContextInjected.mockResolvedValue({});
+        const next = jest.fn();
+
+        await new Stats({}, model, Implementation).get(req, { send: jest.fn() }, next);
+
+        expect(next).toHaveBeenCalledOnceWith(error);
+      });
+
+      it('hands a 400 Chart type not found to next on a chart type with no stat getter', async () => {
         const Implementation = { getModelName: jest.fn(() => 'books') };
         chartHandler.getChartWithContextInjected.mockResolvedValue({});
         const next = jest.fn();
         const res = { send: jest.fn() };
-        jest.spyOn(res, 'status').mockImplementation(() => res);
 
         await new Stats({}, model, Implementation)
           .get({ ...req, body: { type: 'Unknown' } }, res, next);
 
-        expect(res.status).toHaveBeenCalledOnceWith(400);
-        expect(res.send).toHaveBeenCalledOnceWith({ error: 'Chart type not found.' });
-        expect(next).not.toHaveBeenCalled();
+        expect(next).toHaveBeenCalledOnceWith(
+          expect.objectContaining({ message: 'Chart type not found.', status: 400 }),
+        );
+        expect(res.send).not.toHaveBeenCalled();
       });
     });
   });
