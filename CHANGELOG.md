@@ -1,3 +1,10 @@
+## [10.12.1](https://github.com/ForestAdmin/forest-express/compare/v10.12.0...v10.12.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **scopes:** apply the scopes of related collections when serializing ([#1080](https://github.com/ForestAdmin/forest-express/issues/1080)) ([d394955](https://github.com/ForestAdmin/forest-express/commit/d3949558753dbce11ee4dbd1e0a46a5743a83754))
+
 # [10.12.0](https://github.com/ForestAdmin/forest-express/compare/v10.11.2...v10.12.0) (2026-12-18)
 
 
