@@ -1,3 +1,10 @@
+# [10.12.0](https://github.com/ForestAdmin/forest-express/compare/v10.11.2...v10.12.0) (2026-12-18)
+
+
+### Features
+
+* **capabilities:** serve the capabilities route with the v2 agent contract ([#1082](https://github.com/ForestAdmin/forest-express/issues/1082)) ([8128d68](https://github.com/ForestAdmin/forest-express/commit/8128d689caee44fbb259b145feba4dc194e5fa31))
+
 ## [10.11.2](https://github.com/ForestAdmin/forest-express/compare/v10.11.1...v10.11.2) (2026-12-18)
 
 
