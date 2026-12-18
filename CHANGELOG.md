@@ -1,3 +1,10 @@
+## [10.11.2](https://github.com/ForestAdmin/forest-express/compare/v10.11.1...v10.11.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **scopes:** read related records only of a parent within the scope ([#1081](https://github.com/ForestAdmin/forest-express/issues/1081)) ([1b854cb](https://github.com/ForestAdmin/forest-express/commit/1b854cb833b8d43756986c8029dad5b1212e0e99))
+
 ## [10.11.1](https://github.com/ForestAdmin/forest-express/compare/v10.11.0...v10.11.1) (2026-12-18)
 
 
