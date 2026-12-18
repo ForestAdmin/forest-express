@@ -264,13 +264,15 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         readIds,
       );
 
-      // Reading related records takes the related collection's own permissions, iso the v2 agent.
+      // Reading related records takes the related collection's own permissions, iso the v2 agent,
+      // and a parent the user can read, as the record route does.
       app.get(
         path.generate(`${modelName}/:recordId/relationships/${association.field}.csv`, opts),
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.list(),
         permissionMiddlewareCreator.export(),
         permissionMiddlewareCreator.segmentQuery(),
+        recordPermissions.requireRecordInScope(),
         exportCSV,
       );
       app.get(
@@ -278,6 +280,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.list(),
         permissionMiddlewareCreator.segmentQuery(),
+        recordPermissions.requireRecordInScope(),
         list,
       );
       app.get(
@@ -285,6 +288,7 @@ module.exports = function Associations(app, model, Implementation, integrator, o
         auth.ensureAuthenticated,
         permissionMiddlewareCreator.list(),
         permissionMiddlewareCreator.segmentQuery(),
+        recordPermissions.requireRecordInScope(),
         count,
       );
       app.post(

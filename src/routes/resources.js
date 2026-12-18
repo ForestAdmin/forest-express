@@ -137,10 +137,10 @@ module.exports = function Resources(app, model, { configStore } = inject()) {
   };
 
   this.removeMany = async (request, response, next) => {
-    const getter = new RecordsGetter(model, request.user, request.query);
-    const ids = await getter.getIdsFromRequest(request);
-
     try {
+      const getter = new RecordsGetter(model, request.user, request.query);
+      const ids = await getter.getIdsFromRequest(request);
+
       await new Implementation.ResourcesRemover(model, request.query, ids, request.user).perform();
       response.status(204).send();
     } catch (e) {

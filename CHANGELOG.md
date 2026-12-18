@@ -1,3 +1,24 @@
+# [10.12.0](https://github.com/ForestAdmin/forest-express/compare/v10.11.2...v10.12.0) (2026-12-18)
+
+
+### Features
+
+* **capabilities:** serve the capabilities route with the v2 agent contract ([#1082](https://github.com/ForestAdmin/forest-express/issues/1082)) ([8128d68](https://github.com/ForestAdmin/forest-express/commit/8128d689caee44fbb259b145feba4dc194e5fa31))
+
+## [10.11.2](https://github.com/ForestAdmin/forest-express/compare/v10.11.1...v10.11.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **scopes:** read related records only of a parent within the scope ([#1081](https://github.com/ForestAdmin/forest-express/issues/1081)) ([1b854cb](https://github.com/ForestAdmin/forest-express/commit/1b854cb833b8d43756986c8029dad5b1212e0e99))
+
+## [10.11.1](https://github.com/ForestAdmin/forest-express/compare/v10.11.0...v10.11.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **export:** leave the cell blank when a related record's field is empty ([f6f6553](https://github.com/ForestAdmin/forest-express/commit/f6f6553a3e72609f1849deccecee88f1206ddbf9))
+
 # [10.11.0](https://github.com/ForestAdmin/forest-express/compare/v10.10.3...v10.11.0) (2026-12-04)
 
 

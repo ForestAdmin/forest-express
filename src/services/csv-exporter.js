@@ -18,7 +18,8 @@ function CSVExporter(params, response, modelName, recordsExporter) {
     let value;
     if (params.fields[attribute]) {
       if (record[attribute]) {
-        if (params.fields[attribute] && record[attribute][params.fields[attribute]]) {
+        // An empty field is exported blank: the id only stands for a field the record lacks.
+        if (record[attribute][params.fields[attribute]] !== undefined) {
           value = record[attribute][params.fields[attribute]];
         } else {
           // eslint-disable-next-line

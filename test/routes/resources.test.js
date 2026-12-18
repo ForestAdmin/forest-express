@@ -1,6 +1,8 @@
 const { init, inject } = require('@forestadmin/context');
 const auth = require('../../src/services/auth');
 const { default: ForbiddenError } = require('../../src/utils/errors/forbidden-error');
+const { default: NotFoundError } = require('../../src/utils/errors/not-found-error');
+const Schemas = require('../../src/generators/schemas');
 
 const RecordsGetter = require('../../src/services/exposed/records-getter');
 const Resources = require('../../src/routes/resources');
@@ -202,6 +204,84 @@ describe('routes > resources', () => {
         .toHaveBeenCalledWith(model, req.query, [1, 2, 3], req.user);
 
       expect(resourceRemoverPerform).toHaveBeenCalledWith();
+    });
+
+    it('should remove nothing on a select-all through a parent outside the scope', async () => {
+      const model = { name: 'books' };
+      const parentModel = { name: 'authors' };
+      Schemas.schemas = {
+        books: { name: 'books', primaryKeys: ['id'], fields: [] },
+        authors: { name: 'authors', primaryKeys: ['id'], fields: [] },
+      };
+      const configStore = {
+        lianaOptions: {},
+        Implementation: {
+          getModelName: jest.fn(({ name }) => name),
+          // The parent's count within the user's scope: author 42 is outside it.
+          ResourcesGetter: jest.fn(() => ({ count: async () => 0 })),
+          HasManyGetter: jest.fn(),
+          ResourcesRemover: jest.fn(),
+        },
+      };
+      const modelsManager = { getModelByName: jest.fn(() => parentModel) };
+      init((context) => context
+        .addInstance('configStore', configStore)
+        .addInstance('modelsManager', modelsManager));
+
+      const ActualRecordsGetter = jest.requireActual('../../src/services/exposed/records-getter');
+      RecordsGetter.mockImplementationOnce((...args) => new ActualRecordsGetter(...args));
+
+      const next = jest.fn();
+      const req = {
+        query: { timezone: 'Europe/Paris' },
+        user,
+        body: {
+          data: {
+            attributes: {
+              all_records: true,
+              parent_collection_name: 'authors',
+              parent_collection_id: '42',
+              parent_association_name: 'books',
+            },
+          },
+        },
+      };
+
+      const subject = new Resources({}, model, inject());
+      await subject.removeMany(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith(new NotFoundError('The authors #42 does not exist.'));
+      expect(configStore.Implementation.ResourcesGetter).toHaveBeenCalledWith(
+        parentModel,
+        {},
+        { filters: JSON.stringify({ field: 'id', operator: 'in', value: ['42'] }), timezone: 'Europe/Paris' },
+        user,
+      );
+      expect(configStore.Implementation.HasManyGetter).not.toHaveBeenCalled();
+      expect(configStore.Implementation.ResourcesRemover).not.toHaveBeenCalled();
+    });
+
+    it('should forward the error of a selection it cannot read, removing nothing', async () => {
+      const model = { name: 'book' };
+      const configStore = {
+        Implementation: {
+          getModelName: jest.fn(() => 'books'),
+          ResourcesRemover: jest.fn(),
+        },
+      };
+      init((context) => context.addInstance('configStore', configStore));
+
+      const error = new Error('The authors #42 does not exist.');
+      jest.spyOn(RecordsGetter.prototype, 'getIdsFromRequest').mockRejectedValue(error);
+
+      const next = jest.fn();
+      const req = { query: { timezone: 'Europe/Paris' }, user: { renderingId: 1 } };
+
+      const subject = new Resources({}, model, inject());
+      await subject.removeMany(req, {}, next);
+
+      expect(next).toHaveBeenCalledWith(error);
+      expect(configStore.Implementation.ResourcesRemover).not.toHaveBeenCalled();
     });
   });
 });
