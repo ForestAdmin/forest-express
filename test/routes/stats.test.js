@@ -112,7 +112,7 @@ describe('routes > stats', () => {
           .get({ ...req, body: { type: 'Unknown' } }, res, next);
 
         expect(next).toHaveBeenCalledOnceWith(
-          expect.objectContaining({ message: 'Chart type not found.', status: 400 }),
+          expect.objectContaining({ name: 'BadRequestError', message: 'Chart type not found.', status: 400 }),
         );
         expect(res.send).not.toHaveBeenCalled();
       });

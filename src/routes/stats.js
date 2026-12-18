@@ -3,6 +3,7 @@ const _ = require('lodash');
 const auth = require('../services/auth');
 const logger = require('../services/logger');
 const error = require('../utils/error');
+const { default: BadRequestError } = require('../utils/errors/bad-request-error');
 const path = require('../services/path');
 const StatSerializer = require('../serializers/stat');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
@@ -57,7 +58,7 @@ module.exports = function Stats(app, model, Implementation, opts) {
         const StatGetter = Implementation[`${statGetterType}StatGetter`];
 
         if (!StatGetter) {
-          return next(Object.assign(new Error('Chart type not found.'), { status: 400 }));
+          return next(new BadRequestError('Chart type not found.'));
         }
 
         promise = new StatGetter(model, params, opts, request.user).perform();
