@@ -82,23 +82,25 @@ module.exports = function Associations(app, model, Implementation, integrator, o
   }
 
   async function exportCSV(request, response, next) {
-    const { params, associationModel } = getContext(request);
+    try {
+      const { params, associationModel } = getContext(request);
 
-    const recordsExporter = new Implementation.ResourcesExporter(
-      model,
-      opts,
-      params,
-      associationModel,
-      request.user,
-    );
-    return new CSVExporter(
-      params,
-      response,
-      Implementation.getModelName(associationModel),
-      recordsExporter,
-    )
-      .perform()
-      .catch(next);
+      const recordsExporter = new Implementation.ResourcesExporter(
+        model,
+        opts,
+        params,
+        associationModel,
+        request.user,
+      );
+      return await new CSVExporter(
+        params,
+        response,
+        Implementation.getModelName(associationModel),
+        recordsExporter,
+      ).perform();
+    } catch (e) {
+      return next(e);
+    }
   }
 
   // The ids of the records a has-many write links, or null when the route resolves them itself.
