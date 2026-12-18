@@ -35,13 +35,16 @@ class RecordsGetter extends AbstractRecordService {
     );
     const [records, fieldsSearched] = await getter.perform();
 
-    // Save search value and searched fields for 'meta' generation on serialization
-    // (used for search highlighting on the frontend).
-    this.searchValue = params.search;
-    this.fieldsSearched = fieldsSearched;
-
-    // Save list of requested fields for smartfield serialization
-    this.fieldsPerModel = new ParamsFieldsDeserializer(params.fields).perform();
+    this.lastRead = {
+      // For the scopes applied on serialization
+      params,
+      // For 'meta' generation on serialization (used for search highlighting on the frontend)
+      searchValue: params.search,
+      fieldsSearched,
+      // For smartfield serialization
+      fieldsPerModel: new ParamsFieldsDeserializer(params.fields).perform(),
+    };
+    this.reads.set(records, this.lastRead);
     return records;
   }
 

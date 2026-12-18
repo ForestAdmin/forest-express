@@ -1,5 +1,7 @@
+const P = require('bluebird');
 const { inject } = require('@forestadmin/context');
 const ResourceSerializer = require('../../serializers/resource');
+const recordsToServe = require('./records-to-serve');
 
 class AbstractRecordService {
   constructor(model, user, params, { configStore, modelsManager } = inject()) {
@@ -8,6 +10,9 @@ class AbstractRecordService {
     this.model = model;
     this.user = user;
     this.params = params;
+    // What each list was read with, and the last read for a list customer code built from it.
+    this.reads = new WeakMap();
+    this.lastRead = { params };
     this.configStore = configStore;
     this.modelsManager = modelsManager;
     this.excludesScope = false;
@@ -26,16 +31,19 @@ class AbstractRecordService {
   }
 
   serialize(records, meta = null) {
-    return new ResourceSerializer(
-      this.Implementation,
-      this.model,
-      records,
-      this.integrator,
-      meta,
-      this.fieldsSearched,
-      this.searchValue,
-      this.fieldsPerModel,
-    ).perform();
+    const read = this.reads.get(records) ?? this.lastRead;
+
+    return P.resolve(recordsToServe(this, this.model, records, this.user, read.params))
+      .then((served) => new ResourceSerializer(
+        this.Implementation,
+        this.model,
+        served,
+        this.integrator,
+        meta,
+        read.fieldsSearched,
+        read.searchValue,
+        read.fieldsPerModel,
+      ).perform());
   }
 }
 
