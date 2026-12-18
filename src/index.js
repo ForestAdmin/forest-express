@@ -20,6 +20,7 @@ const StatRoutes = require('./routes/stats');
 const ForestRoutes = require('./routes/forest');
 const HealthCheckRoute = require('./routes/healthcheck');
 const initScopeRoutes = require('./routes/scopes');
+const initCapabilitiesRoutes = require('./routes/capabilities');
 const initWorkflowExecutorRoutes = require('./routes/workflow-executor');
 const Schemas = require('./generators/schemas');
 const SchemaSerializer = require('./serializers/schema');
@@ -179,6 +180,8 @@ async function generateAndSendSchema(envSecret) {
     }
   }
 
+  configStore.publishedCollections = collectionsSent;
+
   if (DISABLE_AUTO_SCHEMA_APPLY) {
     logger.warn('FOREST_DISABLE_AUTO_SCHEMA_APPLY is set to true, the schema file will not be sent to Forest.');
     return Promise.resolve();
@@ -313,6 +316,7 @@ exports.init = async (Implementation) => {
 
   new HealthCheckRoute(app, configStore.lianaOptions).perform();
   initScopeRoutes(app, inject());
+  initCapabilitiesRoutes(app, inject());
   initWorkflowExecutorRoutes(app, configStore.lianaOptions, inject());
   initAuthenticationRoutes(app, configStore.lianaOptions, inject());
 
