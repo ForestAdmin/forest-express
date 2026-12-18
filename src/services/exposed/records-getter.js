@@ -4,6 +4,8 @@ const ParamsFieldsDeserializer = require('../../deserializers/params-fields');
 const QueryDeserializer = require('../../deserializers/query');
 const Schemas = require('../../generators/schemas');
 const AbstractRecordService = require('./abstract-records-service');
+const { keepInScope } = require('../record-scope');
+const { default: NotFoundError } = require('../../utils/errors/not-found-error');
 
 class RecordsGetter extends AbstractRecordService {
   static isExplicitIdSelection(attrs) {
@@ -64,6 +66,8 @@ class RecordsGetter extends AbstractRecordService {
       return attrs.ids;
     }
 
+    if (RecordsGetter._isRelatedSelection(attrs)) await this._requireParentInScope(attrs);
+
     // Otherwise, query database in a loop to retrieve all ids.
     const ids = [];
     const pageSize = Number(env?.FOREST_IDS_PAGE_SIZE) || 4000;
@@ -79,6 +83,28 @@ class RecordsGetter extends AbstractRecordService {
     }
 
     return ids;
+  }
+
+  /** @private */
+  static _isRelatedSelection(attrs) {
+    return Boolean(attrs.parentCollectionName && attrs.parentCollectionId
+      && attrs.parentAssociationName);
+  }
+
+  // The related records of a parent are read only when the user could read that parent.
+  /** @private helper function for getIdsFromRequest */
+  async _requireParentInScope({ parentCollectionName, parentCollectionId }) {
+    const kept = await keepInScope(
+      parentCollectionName,
+      [parentCollectionId],
+      this.user,
+      this.params.timezone,
+      { configStore: this.configStore, modelsManager: this.modelsManager },
+    );
+
+    if (!kept.length) {
+      throw new NotFoundError(`The ${parentCollectionName} #${parentCollectionId} does not exist.`);
+    }
   }
 
   /** @private helper function for getIdsFromRequest */
@@ -103,7 +129,7 @@ class RecordsGetter extends AbstractRecordService {
     };
 
     let loader;
-    if (attrs.parentCollectionName && attrs.parentCollectionId && attrs.parentAssociationName) {
+    if (RecordsGetter._isRelatedSelection(attrs)) {
       const parentModel = this.modelsManager.getModelByName(attrs.parentCollectionName);
       params.recordId = attrs.parentCollectionId;
       params.associationName = attrs.parentAssociationName;

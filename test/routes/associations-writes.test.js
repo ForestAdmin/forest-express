@@ -516,7 +516,8 @@ describe('routes > associations > writes', () => {
       const result = await runRoute(findRoute(app.delete, route), request({ route, body }));
 
       expect(result).toStrictEqual(NO_CONTENT);
-      expect(countedCollections(counts)).toStrictEqual(['owners']);
+      // The route's guard, then the selection's own, each count the URL parent.
+      expect(countedCollections(counts)).toStrictEqual(['owners', 'owners']);
       expect(services.HasManyDissociator).toHaveBeenCalledWith(...writeOf('cars', { data: [{ id: '7' }, { id: '8' }] }));
     });
 

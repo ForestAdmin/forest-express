@@ -5,6 +5,7 @@ const PermissionMiddlewareCreator = require('../../src/middlewares/permissions')
 const Schemas = require('../../src/generators/schemas');
 const { default: UnprocessableError } = require('../../src/utils/errors/unprocessable-error');
 const { default: BadRequestError } = require('../../src/utils/errors/bad-request-error');
+const { default: NotFoundError } = require('../../src/utils/errors/not-found-error');
 
 const buildRequest = (attributes) => ({
   query: { timezone: 'Europe/Paris' }, body: { data: { attributes } },
@@ -863,6 +864,7 @@ describe('middlewares > permissions', () => {
             ResourcesGetter: jest.fn().mockImplementation(() => ({
               perform: jest.fn().mockResolvedValue([[]]),
             })),
+            HasManyGetter: jest.fn(),
           },
         };
         const actionAuthorizationService = {
@@ -1172,6 +1174,87 @@ describe('middlewares > permissions', () => {
           expect(configStore.Implementation.ResourcesGetter).not.toHaveBeenCalled();
           expect(actionAuthorizationService.assertCanTriggerCustomAction).not.toHaveBeenCalled();
         });
+        describe('on a select-all through a parent', () => {
+          const selectAllOfParent = {
+            ...defaultAttributes,
+            all_records: true,
+            parent_collection_name: 'teams',
+            parent_collection_id: '7',
+            parent_association_name: 'members',
+          };
+
+          function setupParent({ parentInScope }) {
+            Schemas.schemas.teams = { name: 'teams', primaryKeys: ['id'], fields: [] };
+            const setup = setupSmartAction({ requestAttributes: selectAllOfParent });
+            setup.modelsManager.getModelByName.mockImplementation((name) => ({ name }));
+            setup.configStore.Implementation.ResourcesGetter.mockImplementation(() => ({
+              count: async () => (parentInScope ? 1 : 0),
+            }));
+            setup.configStore.Implementation.HasManyGetter.mockImplementation(() => ({
+              perform: async () => [[{ id: '1' }, { id: '2' }]],
+            }));
+            return setup;
+          }
+
+          it('should refuse a parent outside the scope as not found, before reading its records', async () => {
+            const {
+              smartActionPermission, request, actionAuthorizationService, configStore,
+            } = setupParent({ parentInScope: false });
+
+            await expect(executeMiddleware(smartActionPermission, request, {}))
+              .rejects.toThrow(new NotFoundError('The teams #7 does not exist.'));
+
+            expect(configStore.Implementation.HasManyGetter).not.toHaveBeenCalled();
+            expect(actionAuthorizationService.assertCanTriggerCustomAction).not.toHaveBeenCalled();
+          });
+
+          it('should trigger on the related records of a parent within the scope', async () => {
+            const {
+              smartActionPermission, request, actionAuthorizationService, configStore,
+            } = setupParent({ parentInScope: true });
+
+            await expect(executeMiddleware(smartActionPermission, request, {}))
+              .resolves.toBeUndefined();
+
+            expect(configStore.Implementation.ResourcesGetter).toHaveBeenCalledOnceWith(
+              { name: 'teams' },
+              {},
+              {
+                filters: JSON.stringify({ field: 'id', operator: 'in', value: ['7'] }),
+                timezone: 'Europe/Paris',
+              },
+              { id: 30 },
+            );
+            expect(configStore.Implementation.HasManyGetter).toHaveBeenCalledOnceWith(
+              { name: 'teams' },
+              { name: 'users' },
+              undefined,
+              {
+                timezone: 'Europe/Paris',
+                sort: 'id',
+                page: { number: 1, size: 4000 },
+                restrictFieldsOnRootModel: true,
+                fields: { users: 'id' },
+                recordId: '7',
+                associationName: 'members',
+              },
+              { id: 30 },
+            );
+            expect(actionAuthorizationService.assertCanTriggerCustomAction)
+              .toHaveBeenCalledOnceWith({
+                collectionName: 'users',
+                customActionName: 'known-action',
+                recordsCounterParams: {
+                  model: { name: 'users' },
+                  timezone: 'Europe/Paris',
+                  user: { id: 30 },
+                },
+                filterForCaller: { field: 'id', operator: 'in', value: ['1', '2'] },
+                user: { id: 30 },
+              });
+          });
+        });
+
         it('should check that the user is authorized to trigger', async () => {
           const { smartActionPermission, request, actionAuthorizationService } = setupSmartAction({
             requestAttributes: {
