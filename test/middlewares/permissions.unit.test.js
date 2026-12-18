@@ -1216,17 +1216,42 @@ describe('middlewares > permissions', () => {
             await expect(executeMiddleware(smartActionPermission, request, {}))
               .resolves.toBeUndefined();
 
-            expect(configStore.Implementation.HasManyGetter).toHaveBeenCalledWith(
+            expect(configStore.Implementation.ResourcesGetter).toHaveBeenCalledOnceWith(
+              { name: 'teams' },
+              {},
+              {
+                filters: JSON.stringify({ field: 'id', operator: 'in', value: ['7'] }),
+                timezone: 'Europe/Paris',
+              },
+              { id: 30 },
+            );
+            expect(configStore.Implementation.HasManyGetter).toHaveBeenCalledOnceWith(
               { name: 'teams' },
               { name: 'users' },
               undefined,
-              expect.objectContaining({ recordId: '7', associationName: 'members' }),
+              {
+                timezone: 'Europe/Paris',
+                sort: 'id',
+                page: { number: 1, size: 4000 },
+                restrictFieldsOnRootModel: true,
+                fields: { users: 'id' },
+                recordId: '7',
+                associationName: 'members',
+              },
               { id: 30 },
             );
             expect(actionAuthorizationService.assertCanTriggerCustomAction)
-              .toHaveBeenCalledOnceWith(expect.objectContaining({
+              .toHaveBeenCalledOnceWith({
+                collectionName: 'users',
+                customActionName: 'known-action',
+                recordsCounterParams: {
+                  model: { name: 'users' },
+                  timezone: 'Europe/Paris',
+                  user: { id: 30 },
+                },
                 filterForCaller: { field: 'id', operator: 'in', value: ['1', '2'] },
-              }));
+                user: { id: 30 },
+              });
           });
         });
 
