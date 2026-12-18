@@ -118,6 +118,7 @@ describe('routes > resources', () => {
       const app = {};
       const model = { name: 'book' };
       const record = { id: 1, title: 'MyTitle' };
+      const serialized = { data: { id: '1', type: 'books' } };
 
       // Mock configStore
       const resourceUpdaterPerform = jest.fn(() => Promise.resolve());
@@ -134,7 +135,7 @@ describe('routes > resources', () => {
         this.perform = () => Promise.resolve(record);
       });
       ResourceSerializer.mockImplementation(function MyResourceSerializer() {
-        this.perform = () => Promise.resolve(record);
+        this.perform = () => Promise.resolve(serialized);
       });
 
       // Mock express
@@ -144,9 +145,9 @@ describe('routes > resources', () => {
         query: { timezone: 'Europe/Paris' },
         user: { renderingId: 1 },
       };
-      const res = { }; // eslint-disable-line sonarjs/prefer-object-literal
+      const res = { send: jest.fn() };
       res.status = () => res;
-      res.send = () => res;
+      res.send.mockReturnValue(res);
 
       // Test
       const subject = new Resources(app, model, inject());
@@ -159,6 +160,8 @@ describe('routes > resources', () => {
         .toHaveBeenCalledWith(model, { timezone: 'Europe/Paris', recordId: '1' }, record, req.user);
 
       expect(resourceUpdaterPerform).toHaveBeenCalledWith();
+      expect(res.send).toHaveBeenCalledWith(serialized);
+      expect(next).not.toHaveBeenCalled();
     });
   });
 
@@ -285,7 +288,7 @@ describe('routes > resources', () => {
     });
   });
 
-  describe('when a handler cannot build what it runs', () => {
+  describe('when a handler fails', () => {
     const model = { name: 'book' };
     const req = {
       params: { recordId: '1' },
