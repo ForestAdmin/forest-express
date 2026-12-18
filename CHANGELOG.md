@@ -1,3 +1,10 @@
+## [10.11.1](https://github.com/ForestAdmin/forest-express/compare/v10.11.0...v10.11.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **export:** leave the cell blank when a related record's field is empty ([f6f6553](https://github.com/ForestAdmin/forest-express/commit/f6f6553a3e72609f1849deccecee88f1206ddbf9))
+
 # [10.11.0](https://github.com/ForestAdmin/forest-express/compare/v10.10.3...v10.11.0) (2026-12-04)
 
 
