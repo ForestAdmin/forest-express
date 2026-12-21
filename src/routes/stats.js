@@ -3,6 +3,7 @@ const _ = require('lodash');
 const auth = require('../services/auth');
 const logger = require('../services/logger');
 const error = require('../utils/error');
+const { default: BadRequestError } = require('../utils/errors/bad-request-error');
 const path = require('../services/path');
 const StatSerializer = require('../serializers/stat');
 const PermissionMiddlewareCreator = require('../middlewares/permissions');
@@ -20,7 +21,7 @@ module.exports = function Stats(app, model, Implementation, opts) {
   const permissionMiddlewareCreator = new PermissionMiddlewareCreator(modelName);
 
   this.get = async (request, response, next) => {
-    let promise = null;
+    let promise;
 
     function getAssociationModel(schema, associationName) {
       const field = _.find(schema.fields, { field: associationName });
@@ -36,43 +37,44 @@ module.exports = function Stats(app, model, Implementation, opts) {
       );
     }
 
-    const chart = await chartHandler.getChartWithContextInjected({
-      userId: request.user.id,
-      renderingId: request.user.renderingId,
-      chartRequest: request.body,
-    });
-    const params = { timezone: request.query.timezone, ...request.body, ...chart };
-    const { type } = request.body;
+    try {
+      const chart = await chartHandler.getChartWithContextInjected({
+        userId: request.user.id,
+        renderingId: request.user.renderingId,
+        chartRequest: request.body,
+      });
+      const params = { timezone: request.query.timezone, ...request.body, ...chart };
+      const { type } = request.body;
 
-    if (type === CHART_TYPE_LEADERBOARD) {
-      const schema = Schemas.schemas[model.name];
-      const modelRelationship = getAssociationModel(schema, request.body.relationshipFieldName);
+      if (type === CHART_TYPE_LEADERBOARD) {
+        const schema = Schemas.schemas[model.name];
+        const modelRelationship = getAssociationModel(schema, request.body.relationshipFieldName);
 
-      promise = new Implementation
-        .LeaderboardStatGetter(model, modelRelationship, params, request.user).perform();
-    } else {
-      // Objective chart uses a value stat getter to retrieve the value.
-      const statGetterType = type === CHART_TYPE_OBJECTIVE ? CHART_TYPE_VALUE : type;
+        promise = new Implementation
+          .LeaderboardStatGetter(model, modelRelationship, params, request.user).perform();
+      } else {
+        // Objective chart uses a value stat getter to retrieve the value.
+        const statGetterType = type === CHART_TYPE_OBJECTIVE ? CHART_TYPE_VALUE : type;
+        const StatGetter = Implementation[`${statGetterType}StatGetter`];
 
-      promise = new Implementation[`${statGetterType}StatGetter`](model, params, opts, request.user).perform();
-    }
-
-    if (!promise) {
-      return response.status(400).send({ error: 'Chart type not found.' });
-    }
-
-    return promise
-      .then((stat) => {
-        if (type === CHART_TYPE_OBJECTIVE) {
-          stat.value.value = stat.value.countCurrent;
-          delete stat.value.countCurrent;
-          delete stat.value.countPrevious;
+        if (!StatGetter) {
+          return next(new BadRequestError('Chart type not found.'));
         }
 
-        return new StatSerializer(stat).perform();
-      })
-      .then((stat) => { response.send(stat); })
-      .catch(next);
+        promise = new StatGetter(model, params, opts, request.user).perform();
+      }
+
+      const stat = await promise;
+      if (type === CHART_TYPE_OBJECTIVE) {
+        stat.value.value = stat.value.countCurrent;
+        delete stat.value.countCurrent;
+        delete stat.value.countPrevious;
+      }
+
+      return response.send(await new StatSerializer(stat).perform());
+    } catch (e) {
+      return next(e);
+    }
   };
 
   function getErrorQueryColumnsName(result, keyNames) {

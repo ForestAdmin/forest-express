@@ -118,6 +118,7 @@ describe('routes > resources', () => {
       const app = {};
       const model = { name: 'book' };
       const record = { id: 1, title: 'MyTitle' };
+      const serialized = { data: { id: '1', type: 'books' } };
 
       // Mock configStore
       const resourceUpdaterPerform = jest.fn(() => Promise.resolve());
@@ -134,7 +135,7 @@ describe('routes > resources', () => {
         this.perform = () => Promise.resolve(record);
       });
       ResourceSerializer.mockImplementation(function MyResourceSerializer() {
-        this.perform = () => Promise.resolve(record);
+        this.perform = () => Promise.resolve(serialized);
       });
 
       // Mock express
@@ -144,9 +145,9 @@ describe('routes > resources', () => {
         query: { timezone: 'Europe/Paris' },
         user: { renderingId: 1 },
       };
-      const res = { }; // eslint-disable-line sonarjs/prefer-object-literal
+      const res = { send: jest.fn() };
       res.status = () => res;
-      res.send = () => res;
+      res.send.mockReturnValue(res);
 
       // Test
       const subject = new Resources(app, model, inject());
@@ -159,6 +160,8 @@ describe('routes > resources', () => {
         .toHaveBeenCalledWith(model, { timezone: 'Europe/Paris', recordId: '1' }, record, req.user);
 
       expect(resourceUpdaterPerform).toHaveBeenCalledWith();
+      expect(res.send).toHaveBeenCalledWith(serialized);
+      expect(next).not.toHaveBeenCalled();
     });
   });
 
@@ -282,6 +285,88 @@ describe('routes > resources', () => {
 
       expect(next).toHaveBeenCalledWith(error);
       expect(configStore.Implementation.ResourcesRemover).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a handler fails', () => {
+    const model = { name: 'book' };
+    const req = {
+      params: { recordId: '1' },
+      query: { timezone: 'Europe/Paris' },
+      user: { renderingId: 1 },
+      body: {},
+    };
+
+    function setupResources(implementation) {
+      init((context) => context.addInstance('configStore', {
+        Implementation: { getModelName: jest.fn(() => 'books'), ...implementation },
+        lianaOptions: {},
+      }));
+      return new Resources({}, model, inject());
+    }
+
+    it('hands the error of the csv export to next', async () => {
+      const error = new Error('exporter unavailable');
+      const subject = setupResources({ ResourcesExporter: jest.fn(() => { throw error; }) });
+      const next = jest.fn();
+
+      await subject.exportCSV(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of a failed csv export to next', async () => {
+      const error = new Error('export failed');
+      const subject = setupResources({
+        ResourcesExporter: jest.fn(() => ({ perform: () => Promise.reject(error) })),
+      });
+      const next = jest.fn();
+      const response = { setHeader: jest.fn(), write: jest.fn() };
+
+      await subject.exportCSV({
+        ...req,
+        query: { filename: 'books', header: 'id', fields: { books: 'id' } },
+      }, response, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of the record removal to next', async () => {
+      const error = new Error('remover unavailable');
+      const subject = setupResources({ ResourceRemover: jest.fn(() => { throw error; }) });
+      const next = jest.fn();
+
+      await subject.remove(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of a record update it cannot read to next', async () => {
+      const error = new Error('body unreadable');
+      const subject = setupResources({ ResourceUpdater: jest.fn() });
+      ResourceDeserializer.mockImplementation(function FailingDeserializer() {
+        this.perform = () => Promise.reject(error);
+      });
+      const next = jest.fn();
+
+      await subject.update(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error of a record update that fails to save to next', async () => {
+      const error = new Error('update failed');
+      const subject = setupResources({
+        ResourceUpdater: jest.fn(() => ({ perform: () => Promise.reject(error) })),
+      });
+      ResourceDeserializer.mockImplementation(function Deserializer() {
+        this.perform = () => Promise.resolve({ id: 1 });
+      });
+      const next = jest.fn();
+
+      await subject.update(req, {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
     });
   });
 });

@@ -77,6 +77,7 @@ function setupAssociations({
     getModelName: jest.fn((model) => model.name),
     HasManyGetter: jest.fn(() => ({ perform: () => Promise.resolve([[], null]) })),
     HasManyDissociator: jest.fn(() => ({ perform: () => Promise.resolve() })),
+    ResourcesExporter: jest.fn(),
     // Counts the owners an id filter names within the user's scope on owners.
     ResourcesGetter: jest.fn((model, _opts, params) => ({
       count: async () => {
@@ -382,6 +383,36 @@ describe('routes > associations', () => {
 
       expect(result).toStrictEqual({ passed: true });
       expect(counts).toStrictEqual([]);
+    });
+  });
+
+  describe('has-many related csv export', () => {
+    it('hands the error to next when the exporter cannot be built', async () => {
+      const { app, Implementation } = setupAssociations();
+      const error = new Error('exporter unavailable');
+      jest.spyOn(Implementation, 'ResourcesExporter').mockImplementation(() => { throw error; });
+      const next = jest.fn();
+
+      await findRoute(app.get, `${relatedPath}.csv`).at(-1)(buildRequest(), {}, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
+    });
+
+    it('hands the error to next when the export fails', async () => {
+      const { app, Implementation } = setupAssociations();
+      const error = new Error('export failed');
+      Implementation.ResourcesExporter.mockImplementation(() => ({
+        perform: () => Promise.reject(error),
+      }));
+      const next = jest.fn();
+      const response = { setHeader: jest.fn(), write: jest.fn() };
+      const request = buildRequest({
+        query: { filename: 'cars', header: 'id', fields: { cars: 'id' } },
+      });
+
+      await findRoute(app.get, `${relatedPath}.csv`).at(-1)(request, response, next);
+
+      expect(next).toHaveBeenCalledOnceWith(error);
     });
   });
 });
