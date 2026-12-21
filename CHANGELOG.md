@@ -1,3 +1,10 @@
+## [10.12.2](https://github.com/ForestAdmin/forest-express/compare/v10.12.1...v10.12.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **routes:** hand every error of the chart, csv, update and remove routes to next ([#1083](https://github.com/ForestAdmin/forest-express/issues/1083)) ([c6e6dc1](https://github.com/ForestAdmin/forest-express/commit/c6e6dc18b35465c7ed196e958d2677254d7485ac))
+
 ## [10.12.1](https://github.com/ForestAdmin/forest-express/compare/v10.12.0...v10.12.1) (2026-12-18)
 
 
