@@ -993,9 +993,10 @@ describe('routes > associations > writes', () => {
       expect(result).toStrictEqual(NO_CONTENT);
       expect(services.EmbeddedDocumentUpdater).toHaveBeenCalledWith(
         { name: 'owners' },
-        { recordId: '42', recordIndex: '0' },
+        { recordId: '42', recordIndex: '0', timezone: 'Europe/Paris' },
         'addresses',
         { city: 'Paris' },
+        user,
       );
       expect(countedCollections(counts)).toStrictEqual(['owners']);
     });
