@@ -111,6 +111,24 @@ describe('base-filters-parser', () => {
               condition: { ...leaf, value: 'j.doe' },
             });
           });
+
+          it.each([
+            ['is not a string', '\\[object Object\\]', { any: 'object' }],
+            ['is another text', 'j\\.doe', 'someone else'],
+          ])('should give the filter method the value as sent when the original one %s', async (_label, value, unescapedValue) => {
+            const filter = jest.fn(() => ({ id: 1 }));
+            const schema = {
+              fields: [{
+                field: 'smart name', type: 'String', isVirtual: true, get() {}, filter,
+              }],
+            };
+            const leaf = { field: 'smart name', operator: 'contains', value };
+
+            await BaseFiltersParser
+              .parseCondition({ ...leaf, unescapedValue }, jest.fn().mockReturnValue({}), schema);
+
+            expect(filter).toHaveBeenCalledWith({ where: {}, condition: leaf });
+          });
         });
       });
     });
