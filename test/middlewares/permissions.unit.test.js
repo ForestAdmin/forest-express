@@ -1724,6 +1724,7 @@ describe('middlewares > permissions', () => {
         canTrigger = true,
         condition = null,
         signedAttributes = null,
+        failsToCount = false,
       }) {
         Schemas.schemas = {
           users: {
@@ -1757,8 +1758,11 @@ describe('middlewares > permissions', () => {
               getModelName: jest.fn().mockReturnValue('users'),
               ResourcesGetter: jest.fn().mockImplementation((model, options, { filters }) => ({
                 perform: async () => [inScopeUsers],
-                count: async ({ excludesScope }) => (excludesScope ? users : inScopeUsers)
-                  .filter((record) => matches(record, JSON.parse(filters))).length,
+                count: async ({ excludesScope }) => {
+                  if (failsToCount) throw new Error('count failed');
+                  return (excludesScope ? users : inScopeUsers)
+                    .filter((record) => matches(record, JSON.parse(filters))).length;
+                },
               })),
             },
           },
@@ -1773,6 +1777,7 @@ describe('middlewares > permissions', () => {
         };
 
         // Resolves with what the caller receives, or 'handler' when the action may run.
+        // Each middleware must either answer or call next, once.
         async function run() {
           const send = jest.fn();
           const response = { status: jest.fn().mockReturnValue({ send }) };
@@ -1783,6 +1788,7 @@ describe('middlewares > permissions', () => {
             const next = jest.fn();
             // eslint-disable-next-line no-await-in-loop
             await check(request, response, next);
+            expect(send.mock.calls.length + next.mock.calls.length).toBe(1);
             const [error] = next.mock.calls[0] ?? [];
             if (error) errorMiddleware(error, request, response, jest.fn());
             if (send.mock.calls.length) {
@@ -1830,6 +1836,14 @@ describe('middlewares > permissions', () => {
         });
       });
 
+      it('answers 500 when the scope of the records cannot be read', async () => {
+        const { run } = setupApproval({ attributes: { ids: ['1'] }, failsToCount: true });
+
+        await expect(run()).resolves.toStrictEqual({
+          status: 500, body: { error: 'Smart Action: failed to evaluate permissions' },
+        });
+      });
+
       it('answers 403 without the trigger permission, whatever the scope of the record', async () => {
         const { run } = setupApproval({ attributes: { ids: ['3'] }, canTrigger: false });
 
@@ -1867,7 +1881,7 @@ describe('middlewares > permissions', () => {
 
       it('asks for the approval of a global action', async () => {
         const { run } = setupApproval({
-          attributes: { ids: [] }, action: { name: 'known-action', type: 'global' },
+          attributes: {}, action: { name: 'known-action', type: 'global' },
         });
 
         await expect(run()).resolves.toStrictEqual(approvalRequired([7, 8]));
