@@ -1,6 +1,7 @@
 /* eslint-disable jest/prefer-expect-assertions */
 const { init } = require('@forestadmin/context');
 const PermissionMiddlewareCreator = require('../../src/middlewares/permissions');
+const { default: ActionAuthorizationService } = require('../../src/services/authorization/action-authorization');
 
 const Schemas = require('../../src/generators/schemas');
 const { default: UnprocessableError } = require('../../src/utils/errors/unprocessable-error');
@@ -1695,6 +1696,207 @@ describe('middlewares > permissions', () => {
           expect(next).toHaveBeenCalledTimes(1);
           expect(next).toHaveBeenCalledWith();
         });
+      });
+    });
+
+    describe('when the action requires an approval', () => {
+      const users = [
+        { id: '1', status: 'live', inScope: true },
+        { id: '2', status: 'live', inScope: true },
+        { id: '3', status: 'live', inScope: false },
+      ];
+      const liveCondition = { field: 'status', operator: 'equal', value: 'live' };
+      const outOfScopeBody = { error: 'Smart Action: target records are out of scope' };
+
+      function matches(record, filter) {
+        if (filter.aggregator === 'and') {
+          return filter.conditions.every((condition) => matches(record, condition));
+        }
+        return filter.operator === 'in'
+          ? filter.value.includes(record[filter.field])
+          : record[filter.field] === filter.value;
+      }
+
+      function setupApproval({
+        attributes,
+        action = { name: 'known-action', type: 'bulk' },
+        isVirtual = false,
+        canTrigger = true,
+        condition = null,
+        signedAttributes = null,
+        failsToCount = false,
+      }) {
+        Schemas.schemas = {
+          users: {
+            name: 'users', idField: 'id', primaryKeys: ['id'], isVirtual, actions: [action],
+          },
+        };
+        const permissionService = {
+          canTriggerCustomAction: jest.fn().mockResolvedValue(canTrigger),
+          canApproveCustomAction: jest.fn().mockResolvedValue(true),
+          doesTriggerCustomActionRequiresApproval: jest.fn().mockResolvedValue(true),
+          getConditionalTriggerCondition: jest.fn().mockResolvedValue(null),
+          getConditionalApproveCondition: jest.fn().mockResolvedValue(null),
+          getConditionalRequiresApprovalCondition: jest.fn().mockResolvedValue(condition),
+          getConditionalApproveConditions: jest.fn()
+            .mockResolvedValue(condition ? new Map([[9, condition]]) : null),
+          getRoleIdsAllowedToApproveWithoutConditions: jest.fn().mockResolvedValue([7, 8]),
+        };
+        const verifySignedActionParameters = jest.fn()
+          .mockReturnValue({ data: { attributes: signedAttributes } });
+        const inScopeUsers = users.filter(({ inScope }) => inScope);
+
+        const middlewares = createPermissionMiddlewareCreator('users', {
+          actionAuthorizationService: new ActionAuthorizationService({
+            forestAdminClient: { permissionService, verifySignedActionParameters },
+          }),
+          authorizationService: { assertCanExecuteSegmentQuery: jest.fn().mockResolvedValue() },
+          logger: { error: jest.fn() },
+          modelsManager: { getModelByName: jest.fn().mockReturnValue({ name: 'users' }) },
+          configStore: {
+            Implementation: {
+              getModelName: jest.fn().mockReturnValue('users'),
+              ResourcesGetter: jest.fn().mockImplementation((model, options, { filters }) => ({
+                perform: async () => [inScopeUsers],
+                count: async ({ excludesScope }) => {
+                  if (failsToCount) throw new Error('count failed');
+                  return (excludesScope ? users : inScopeUsers)
+                    .filter((record) => matches(record, JSON.parse(filters))).length;
+                },
+              })),
+            },
+          },
+        }).smartAction();
+
+        const request = {
+          ...buildRequest(attributes),
+          baseUrl: '/forest',
+          path: '/actions/known-action',
+          method: 'POST',
+          user: { id: 30 },
+        };
+
+        // Resolves with what the caller receives, or 'handler' when the action may run.
+        // Each middleware must either answer or call next, once.
+        async function run() {
+          const send = jest.fn();
+          const response = { status: jest.fn().mockReturnValue({ send }) };
+          const [errorMiddleware, ...checks] = [...middlewares].reverse();
+
+          // eslint-disable-next-line no-restricted-syntax
+          for (const check of checks.reverse()) {
+            const next = jest.fn();
+            // eslint-disable-next-line no-await-in-loop
+            await check(request, response, next);
+            expect(send.mock.calls.length + next.mock.calls.length).toBe(1);
+            const [error] = next.mock.calls[0] ?? [];
+            if (error) errorMiddleware(error, request, response, jest.fn());
+            if (send.mock.calls.length) {
+              return { status: response.status.mock.calls[0][0], body: send.mock.calls[0][0] };
+            }
+          }
+          return 'handler';
+        }
+
+        return { run, request, verifySignedActionParameters };
+      }
+
+      const approvalRequired = (roleIdsAllowedToApprove) => ({
+        status: 403,
+        body: {
+          errors: [{
+            status: 403,
+            detail: 'This action requires to be approved.',
+            name: 'CustomActionRequiresApprovalError',
+            data: { roleIdsAllowedToApprove },
+          }],
+        },
+      });
+
+      describe.each([
+        ['for every record', null, [7, 8]],
+        ['under a condition on the records', liveCondition, [7, 8, 9]],
+      ])('%s', (_, condition, roleIds) => {
+        it('answers 400 when the selected record is outside the caller scope', async () => {
+          const { run } = setupApproval({ attributes: { ids: ['3'] }, condition });
+
+          await expect(run()).resolves.toStrictEqual({ status: 400, body: outOfScopeBody });
+        });
+
+        it('answers 400 when one of the selected records is outside the caller scope', async () => {
+          const { run } = setupApproval({ attributes: { ids: ['1', '3'] }, condition });
+
+          await expect(run()).resolves.toStrictEqual({ status: 400, body: outOfScopeBody });
+        });
+
+        it('asks for the approval of the allowed roles when every record is in the caller scope', async () => {
+          const { run } = setupApproval({ attributes: { ids: ['1', '2'] }, condition });
+
+          await expect(run()).resolves.toStrictEqual(approvalRequired(roleIds));
+        });
+      });
+
+      it('answers 500 when the scope of the records cannot be read', async () => {
+        const { run } = setupApproval({ attributes: { ids: ['1'] }, failsToCount: true });
+
+        await expect(run()).resolves.toStrictEqual({
+          status: 500, body: { error: 'Smart Action: failed to evaluate permissions' },
+        });
+      });
+
+      it('answers 403 without the trigger permission, whatever the scope of the record', async () => {
+        const { run } = setupApproval({ attributes: { ids: ['3'] }, canTrigger: false });
+
+        await expect(run()).resolves.toStrictEqual({
+          status: 403,
+          body: {
+            errors: [{
+              status: 403,
+              detail: "You don't have permission to trigger this action.",
+              name: 'CustomActionTriggerForbiddenError',
+            }],
+          },
+        });
+      });
+
+      it('runs an approved request on the signed records, in the approver scope', async () => {
+        const signedAttributes = { ids: ['1', '2'], requester_id: 42 };
+        const { run, request, verifySignedActionParameters } = setupApproval({
+          attributes: { ids: ['3'], signed_approval_request: 'signed' }, signedAttributes,
+        });
+
+        await expect(run()).resolves.toBe('handler');
+        expect(verifySignedActionParameters).toHaveBeenCalledWith('signed');
+        expect(request.body).toStrictEqual({ data: { attributes: signedAttributes } });
+      });
+
+      it('answers 400 to an approved request on a record outside the approver scope', async () => {
+        const { run } = setupApproval({
+          attributes: { ids: ['1'], signed_approval_request: 'signed' },
+          signedAttributes: { ids: ['3'], requester_id: 42 },
+        });
+
+        await expect(run()).resolves.toStrictEqual({ status: 400, body: outOfScopeBody });
+      });
+
+      it('asks for the approval of a global action', async () => {
+        const { run } = setupApproval({
+          attributes: {}, action: { name: 'known-action', type: 'global' },
+        });
+
+        await expect(run()).resolves.toStrictEqual(approvalRequired([7, 8]));
+      });
+
+      it('asks for the approval of a select-all', async () => {
+        const { run } = setupApproval({ attributes: { all_records: true } });
+
+        await expect(run()).resolves.toStrictEqual(approvalRequired([7, 8]));
+      });
+
+      it('asks for the approval of an action on a smart collection', async () => {
+        const { run } = setupApproval({ attributes: { ids: ['3'] }, isVirtual: true });
+
+        await expect(run()).resolves.toStrictEqual(approvalRequired([7, 8]));
       });
     });
 

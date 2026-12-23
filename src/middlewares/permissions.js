@@ -6,6 +6,7 @@ const RecordsGetter = require('../services/exposed/records-getter');
 const RecordGetter = require('../services/exposed/record-getter');
 const { default: UnprocessableError } = require('../utils/errors/unprocessable-error');
 const { default: NotFoundError } = require('../utils/errors/not-found-error');
+const { default: CustomActionRequiresApprovalError } = require('../services/authorization/errors/custom-action-requires-approval-error');
 const errorHandler = require('../services/exposed/error-handler');
 const { SINGLE_RECORD_ONLY, isSelectionAllowed } = require('../utils/single-record-selection');
 const { timezoneOf } = require('../utils/request-timezone');
@@ -204,6 +205,8 @@ class PermissionMiddlewareCreator {
   }
 
   smartAction() {
+    const ensureRecordIdsInScope = this._ensureRecordIdsInScope();
+
     return [
       async (request, response, next) => {
         // We forbid requester_id from default request as it's only retrieved from
@@ -278,11 +281,17 @@ class PermissionMiddlewareCreator {
 
           next();
         } catch (error) {
+          if (error instanceof CustomActionRequiresApprovalError) {
+            // An approval is asked only for records within the caller's scope.
+            await ensureRecordIdsInScope(request, response, () => next(error));
+            return;
+          }
+
           next(error);
         }
       },
 
-      this._ensureRecordIdsInScope(),
+      ensureRecordIdsInScope,
 
       // Some old agents can have some code that is not correctly handling errors
       // To prevent this, we make sure that errors related to smart action rights
