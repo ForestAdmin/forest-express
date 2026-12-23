@@ -13,14 +13,11 @@ function matchesNoRecord(scope) {
   return scope?.aggregator === 'or' && scope.conditions.length === 0;
 }
 
-// For routes answering with data no scope can filter.
+// For routes answering with data no scope can filter. Goes after the authentication.
 function refuseEndUser(collectionName) {
   return async (request, response, next) => {
     try {
       const { user } = request;
-      // The authentication of the route answers.
-      if (!user) return next();
-
       if (namesEndUser(user.tags)
         || matchesNoRecord(await inject().scopeManager.getScopeForUser(user, collectionName))) {
         throw new ForbiddenError('This route does not serve end users.');

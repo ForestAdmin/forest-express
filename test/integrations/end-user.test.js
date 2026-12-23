@@ -7,7 +7,11 @@ const Schemas = require('../../src/generators/schemas');
 const auth = require('../../src/services/auth');
 const errorHandler = require('../../src/services/exposed/error-handler');
 
-jest.mock('../../src/middlewares/ip-whitelist', () => () => (req, res, next) => next());
+jest.mock('../../src/middlewares/ip-whitelist', () => () => (req, res, next) => (
+  req.headers['x-blocked-ip']
+    ? next(Object.assign(new Error('IP address rejected'), { status: 403 }))
+    : next()
+));
 
 const ROUTES_PER_INTEGRATION = {
   closeio: 5, intercom: 3, layer: 3, mixpanel: 1, stripe: 14,
@@ -114,6 +118,9 @@ describe('integrations > end users', () => {
     ['malformed tags', [null, { value: '1' }], null],
     ['other tags', [{ key: 'region', value: 'eu' }], null],
     ['a scope naming no end user', undefined, { field: 'region', operator: 'equal', value: 'eu' }],
+    ['a scope of alternatives', undefined, {
+      aggregator: 'or', conditions: [{ field: 'region', operator: 'equal', value: 'eu' }],
+    }],
   ])('still serves a user with %s', async (_, tags, scope) => {
     expect.assertions(2);
     const { app, listCharges } = setup({ tags, scope });
@@ -145,5 +152,26 @@ describe('integrations > end users', () => {
     const response = await request(app).get('/forest/users_stripe_payments');
 
     expect(response.status).toBe(401);
+  });
+
+  it('asks a user whose token has an old format to login again', async () => {
+    expect.assertions(2);
+    const { app, scopeManager, user } = setup();
+    user.type = 'users';
+
+    const response = await request(app).get('/forest/users_stripe_payments');
+
+    expect(response.status).toBe(401);
+    expect(scopeManager.getScopeForUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blocked IP before reading the scope', async () => {
+    expect.assertions(2);
+    const { app, scopeManager } = setup();
+
+    const response = await request(app).get('/forest/users_stripe_payments').set('x-blocked-ip', '1');
+
+    expect(response.status).toBe(403);
+    expect(scopeManager.getScopeForUser).not.toHaveBeenCalled();
   });
 });
