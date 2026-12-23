@@ -31,10 +31,11 @@ const parseCondition = async (condition, formatCondition, modelSchema) => {
     if (!fieldFound.filter) throw new Error(`"filter" method missing on smart field "${fieldFound.field}"`);
 
     const where = await formatCondition(condition, true);
+    const { unescapedValue, ...leaf } = condition;
     const formattedCondition = await fieldFound
       .filter({
         where,
-        condition,
+        condition: _.isUndefined(unescapedValue) ? condition : { ...leaf, value: unescapedValue },
       });
     if (!formattedCondition) throw new Error(`"filter" method on smart field "${fieldFound.field}" must return a condition`);
     return formattedCondition;

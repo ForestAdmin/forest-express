@@ -10,9 +10,13 @@ function escapeTextMatches(scope) {
     return { ...scope, conditions: scope.conditions.map(escapeTextMatches) };
   }
 
-  return TEXT_MATCH_OPERATORS.includes(scope.operator) && typeof scope.value === 'string'
-    ? { ...scope, value: _.escapeRegExp(scope.value) }
-    : scope;
+  if (!TEXT_MATCH_OPERATORS.includes(scope.operator) || typeof scope.value !== 'string') {
+    return scope;
+  }
+
+  const value = _.escapeRegExp(scope.value);
+  // The `filter` of a smart field is the customer's code and compares the original value.
+  return value === scope.value ? scope : { ...scope, value, unescapedValue: scope.value };
 }
 
 class ScopeManager {

@@ -91,6 +91,27 @@ describe('base-filters-parser', () => {
             expect(filter).toHaveBeenCalledWith({ where: formattedCondition, condition });
           });
         });
+
+        describe('when a scope value was escaped for the liana', () => {
+          it('should format the escaped value and give the filter method the original one', async () => {
+            const filter = jest.fn(() => ({ id: 1 }));
+            const schema = {
+              fields: [{
+                field: 'smart name', type: 'String', isVirtual: true, get() {}, filter,
+              }],
+            };
+            const leaf = { field: 'smart name', operator: 'contains' };
+            const condition = { ...leaf, value: 'j\\.doe', unescapedValue: 'j.doe' };
+            const formatCondition = jest.fn(({ value }) => ({ $regex: value }));
+
+            await BaseFiltersParser.parseCondition(condition, formatCondition, schema);
+
+            expect(filter).toHaveBeenCalledWith({
+              where: { $regex: 'j\\.doe' },
+              condition: { ...leaf, value: 'j.doe' },
+            });
+          });
+        });
       });
     });
   });

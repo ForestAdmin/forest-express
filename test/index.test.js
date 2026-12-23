@@ -140,6 +140,24 @@ describe('liana > index', () => {
         expect(mockSubscribeToServerEvents).not.toHaveBeenCalledOnce();
       });
 
+      it('should escape the scope values of a forest-express-mongoose agent', async () => {
+        const getScope = jest.fn().mockResolvedValue({
+          field: 'email', operator: 'contains', value: 'j.doe',
+        });
+        mockForestAdminClient.mockReturnValueOnce({
+          options, subscribeToServerEvents: mockSubscribeToServerEvents, getScope,
+        });
+        const forestExpress = resetRequireIndex();
+        await forestExpress.init(createFakeImplementation({}, {
+          getLianaName: () => 'forest-express-mongoose',
+        }));
+
+        const scope = await forestExpress.scopeManager
+          .getScopeForUser({ id: 1, renderingId: 2 }, 'users');
+
+        expect(scope.value).toBe('j\\.doe');
+      });
+
       describe('when `Liana.init` is called twice', () => {
         it('should return the same express app', async () => {
           const forestExpress = resetRequireIndex();
