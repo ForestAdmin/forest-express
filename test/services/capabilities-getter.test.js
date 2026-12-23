@@ -35,7 +35,7 @@ function fieldsOf(result, collectionName) {
 
 describe('services > capabilities-getter', () => {
   describe('agentCapabilities', () => {
-    it('answers every v2 agent flag as unsupported until both lianas honour it', () => {
+    it('answers as supported only the flags both lianas honour', () => {
       expect(getCapabilities([], []).agentCapabilities).toStrictEqual({
         canUseProjectionOnGetOne: false,
         canUseProjectionViaHeader: false,
@@ -46,6 +46,7 @@ describe('services > capabilities-getter', () => {
         canSortAuditTrailTimeline: false,
         checksRelationReadPermissions: false,
         canUseNestedConditionTree: false,
+        resolvesEndUserScopes: true,
       });
     });
 

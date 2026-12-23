@@ -23,7 +23,7 @@ const PUBLISHED_COLLECTIONS = [
   { name: 'invoices', fields: [{ field: 'id', type: 'Number', isFilterable: false }] },
 ];
 
-const NO_AGENT_FLAG = {
+const AGENT_CAPABILITIES = {
   canUseProjectionOnGetOne: false,
   canUseProjectionViaHeader: false,
   canUseProjectionViaHeaderOnList: false,
@@ -33,10 +33,11 @@ const NO_AGENT_FLAG = {
   canSortAuditTrailTimeline: false,
   checksRelationReadPermissions: false,
   canUseNestedConditionTree: false,
+  resolvesEndUserScopes: true,
 };
 
 const NO_COLLECTION = {
-  agentCapabilities: NO_AGENT_FLAG, collections: [], nativeQueryConnections: [],
+  agentCapabilities: AGENT_CAPABILITIES, collections: [], nativeQueryConnections: [],
 };
 
 // The liana's own JWT middleware sets `request.user` from a valid token; this stands in for it.
@@ -78,7 +79,7 @@ describe('routes > capabilities', () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toStrictEqual({
-        agentCapabilities: NO_AGENT_FLAG,
+        agentCapabilities: AGENT_CAPABILITIES,
         collections: [
           {
             name: 'users',

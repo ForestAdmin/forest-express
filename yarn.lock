@@ -1405,10 +1405,10 @@
   resolved "https://registry.yarnpkg.com/@forestadmin/context/-/context-1.42.11.tgz#50b7ad703ab8010d32dc30a6719d395890a2407a"
   integrity sha512-y6lRxvjpjBjlCfJDCA4dd3RRtDKHT2RNvaMhB+MXLrvKSi/OEF403ADTcuCMku2M2X67cFkLWoWS+WHLOnlgvg==
 
-"@forestadmin/forestadmin-client@1.49.0":
-  version "1.49.0"
-  resolved "https://registry.yarnpkg.com/@forestadmin/forestadmin-client/-/forestadmin-client-1.49.0.tgz#6ce996ee0f5ead90b139797bc02f9e3d2d543bfe"
-  integrity sha512-WQXeHPLjhxYnj7U0qxG1qJu6qgXHAJK1xvAYvM8wMAdaW/zpfz1GYRYxvU4gJhOtFIzMI4ZPIidxclbPnrBI+w==
+"@forestadmin/forestadmin-client@1.52.0":
+  version "1.52.0"
+  resolved "https://registry.yarnpkg.com/@forestadmin/forestadmin-client/-/forestadmin-client-1.52.0.tgz#86d37748579c3df7ca41cf0e3bb41e3fc9ed7e4f"
+  integrity sha512-b8O8YKOAey0oN2gjgLZk7mwl8xS1AOom7ZXi1HiBPAmVmIMMks/WsOsYs/NWrpmPRahlyWU705kxVPYCNdp2jg==
   dependencies:
     eventsource "2.0.2"
     json-api-serializer "^2.6.6"

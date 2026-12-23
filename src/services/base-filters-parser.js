@@ -15,6 +15,10 @@ const parseFiltersString = (filtersString) => {
   }
 };
 
+// A request filter can carry `unescapedValue` too, so it is used only when it matches `value`.
+const isOriginalOf = (unescapedValue, value) =>
+  _.isString(unescapedValue) && _.escapeRegExp(unescapedValue) === value;
+
 // NOTICE: Apply the formatCondition function to a condition (leaf).
 const parseCondition = async (condition, formatCondition, modelSchema) => {
   if (_.isEmpty(condition)) { throw new InvalidFiltersFormat('Empty condition in filter'); }
@@ -31,10 +35,13 @@ const parseCondition = async (condition, formatCondition, modelSchema) => {
     if (!fieldFound.filter) throw new Error(`"filter" method missing on smart field "${fieldFound.field}"`);
 
     const where = await formatCondition(condition, true);
+    const { unescapedValue, ...leaf } = condition;
     const formattedCondition = await fieldFound
       .filter({
         where,
-        condition,
+        condition: isOriginalOf(unescapedValue, condition.value)
+          ? { ...leaf, value: unescapedValue }
+          : leaf,
       });
     if (!formattedCondition) throw new Error(`"filter" method on smart field "${fieldFound.field}" must return a condition`);
     return formattedCondition;

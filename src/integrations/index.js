@@ -3,6 +3,8 @@ const Intercom = require('./intercom');
 const Layer = require('./layer');
 const MixPanel = require('./mixpanel');
 const Stripe = require('./stripe');
+const refuseEndUser = require('../middlewares/refuse-end-user');
+const auth = require('../services/auth');
 
 function IntegrationChecker(opts, Implementation) {
   const modules = [
@@ -14,9 +16,15 @@ function IntegrationChecker(opts, Implementation) {
   ];
 
   this.defineRoutes = (app, model) => {
+    const guards = [auth.ensureAuthenticated, refuseEndUser(Implementation.getModelName(model))];
+    const guardedApp = {
+      get: (path, ...handlers) => app.get(path, ...guards, ...handlers),
+      post: (path, ...handlers) => app.post(path, ...guards, ...handlers),
+    };
+
     modules.forEach((module) => {
       if (module.defineRoutes) {
-        module.defineRoutes(app, model);
+        module.defineRoutes(guardedApp, model);
       }
     });
   };

@@ -358,5 +358,121 @@ describe('services > ScopeManager', () => {
         expect(scopes).toBeNull();
       });
     });
+
+    it('passes the tags of the caller\'s token to the client', async () => {
+      const context = makeContext();
+      const tags = [{ key: 'endUser.id', value: '42' }];
+
+      await new ScopeManager(context).getScopeForUser({ ...defaultUser, tags }, 'myCollection');
+
+      expect(context.forestAdminClient.getScope).toHaveBeenCalledWith({
+        renderingId: defaultUser.renderingId,
+        userId: defaultUser.id,
+        collectionName: 'myCollection',
+        tokenTags: tags,
+      });
+    });
+
+    it.each(['forest-express-mongoose', 'forest-express-sequelize'])(
+      'hands %s the "or" without conditions it reads as no record',
+      async (lianaName) => {
+        const context = {
+          ...makeContext(),
+          configStore: { Implementation: { getLianaName: () => lianaName } },
+        };
+        context.forestAdminClient.getScope.mockResolvedValue({ aggregator: 'or', conditions: [] });
+
+        const scope = await new ScopeManager(context).getScopeForUser(defaultUser, 'myCollection', true);
+
+        expect(scope).toBe('{"aggregator":"or","conditions":[]}');
+      },
+    );
+
+    describe('with values holding regex characters', () => {
+      const value = 'j.doe+vip@forest.test';
+      const escaped = 'j\\.doe\\+vip@forest\\.test';
+
+      function scopeFor(lianaName, scope) {
+        const context = {
+          ...makeContext(),
+          configStore: { Implementation: { getLianaName: () => lianaName } },
+        };
+        context.forestAdminClient.getScope.mockResolvedValue(scope);
+        return new ScopeManager(context).getScopeForUser(defaultUser, 'myCollection');
+      }
+
+      it.each(['contains', 'not_contains', 'starts_with', 'ends_with'])(
+        'escapes them for forest-express-mongoose on %s, which it reads as a regex',
+        async (operator) => {
+          const scope = await scopeFor('forest-express-mongoose', { field: 'email', operator, value });
+
+          expect(scope).toStrictEqual({
+            field: 'email', operator, value: escaped, unescapedValue: value,
+          });
+          expect(new RegExp(`^${scope.value}$`).test(value)).toBe(true);
+          expect(new RegExp(`^${scope.value}$`).test('jxdoe+vip@forest.test')).toBe(false);
+        },
+      );
+
+      it('escapes them at every level of the scope and leaves the client\'s tree unchanged', async () => {
+        const leaf = { field: 'email', operator: 'contains', value };
+        const tree = {
+          aggregator: 'and',
+          conditions: [leaf, { aggregator: 'or', conditions: [{ ...leaf, field: 'login' }] }],
+        };
+        const before = JSON.parse(JSON.stringify(tree));
+
+        const scope = await scopeFor('forest-express-mongoose', tree);
+
+        const escapedLeaf = { ...leaf, value: escaped, unescapedValue: value };
+        expect(scope).toStrictEqual({
+          aggregator: 'and',
+          conditions: [
+            escapedLeaf,
+            { aggregator: 'or', conditions: [{ ...escapedLeaf, field: 'login' }] },
+          ],
+        });
+        expect(tree).toStrictEqual(before);
+      });
+
+      it.each([
+        ['equal', value],
+        ['in', [value]],
+        ['contains', 'jdoe'],
+        ['contains', 42],
+        ['contains', null],
+      ])('leaves %s with %p unchanged', async (operator, unchanged) => {
+        const leaf = { field: 'email', operator, value: unchanged };
+
+        await expect(scopeFor('forest-express-mongoose', leaf)).resolves.toStrictEqual(leaf);
+      });
+
+      it('returns null for forest-express-mongoose when no scope applies', async () => {
+        await expect(scopeFor('forest-express-mongoose', null)).resolves.toBeNull();
+      });
+
+      it('escapes the scope appended to a request filter and leaves that filter as sent', async () => {
+        const leaf = { field: 'email', operator: 'contains', value };
+        const context = {
+          ...makeContext(),
+          configStore: { Implementation: { getLianaName: () => 'forest-express-mongoose' } },
+        };
+        context.forestAdminClient.getScope.mockResolvedValue(leaf);
+
+        const filter = await new ScopeManager(context)
+          .appendScopeForUser(JSON.stringify(leaf), defaultUser, 'myCollection');
+
+        expect(JSON.parse(filter)).toStrictEqual({
+          aggregator: 'and',
+          conditions: [leaf, { ...leaf, value: escaped, unescapedValue: value }],
+        });
+      });
+
+      it('leaves them unchanged for forest-express-sequelize, which reads no regex', async () => {
+        const leaf = { field: 'email', operator: 'contains', value };
+
+        await expect(scopeFor('forest-express-sequelize', leaf)).resolves.toStrictEqual(leaf);
+      });
+    });
   });
 });
