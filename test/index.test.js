@@ -774,6 +774,7 @@ describe('liana > index', () => {
             canSortAuditTrailTimeline: false,
             checksRelationReadPermissions: false,
             canUseNestedConditionTree: false,
+            resolvesEndUserScopes: true,
           },
           collections: [{
             name: 'modelFoo',

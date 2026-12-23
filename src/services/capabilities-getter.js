@@ -43,6 +43,7 @@ const AGENT_CAPABILITIES = {
   canSortAuditTrailTimeline: false,
   checksRelationReadPermissions: false,
   canUseNestedConditionTree: false,
+  resolvesEndUserScopes: true,
 };
 
 // The time ranges both Node lianas' line charts group dates by.
