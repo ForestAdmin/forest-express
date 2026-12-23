@@ -1,3 +1,10 @@
+# [10.13.0](https://github.com/ForestAdmin/forest-express/compare/v10.12.2...v10.13.0) (2026-12-23)
+
+
+### Features
+
+* **scopes:** resolve end-user tags in scopes from the caller's token ([#1084](https://github.com/ForestAdmin/forest-express/issues/1084)) ([cf9147a](https://github.com/ForestAdmin/forest-express/commit/cf9147ad683df556ca7a459a2a834ed7bc4935e5))
+
 ## [10.12.2](https://github.com/ForestAdmin/forest-express/compare/v10.12.1...v10.12.2) (2026-12-21)
 
 
