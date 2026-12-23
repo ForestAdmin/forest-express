@@ -1,3 +1,10 @@
+## [10.13.1](https://github.com/ForestAdmin/forest-express/compare/v10.13.0...v10.13.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **smart-action:** check the caller's scope before asking for an approval ([#1085](https://github.com/ForestAdmin/forest-express/issues/1085)) ([8dced6b](https://github.com/ForestAdmin/forest-express/commit/8dced6b686d839356c335cb26bacd122158ff5f4))
+
 # [10.13.0](https://github.com/ForestAdmin/forest-express/compare/v10.12.2...v10.13.0) (2026-12-23)
 
 
