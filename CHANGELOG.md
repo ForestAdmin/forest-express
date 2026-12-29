@@ -1,3 +1,10 @@
+## [10.13.2](https://github.com/ForestAdmin/forest-express/compare/v10.13.1...v10.13.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **embedded:** give the user and the timezone to the update of an embedded document ([#1086](https://github.com/ForestAdmin/forest-express/issues/1086)) ([bad917b](https://github.com/ForestAdmin/forest-express/commit/bad917bd29e3a39fa197771012c93f05685c8766))
+
 ## [10.13.1](https://github.com/ForestAdmin/forest-express/compare/v10.13.0...v10.13.1) (2026-12-23)
 
 
