@@ -223,7 +223,13 @@ module.exports = function Associations(app, model, Implementation, integrator, o
       new ResourceDeserializer(Implementation, model, request.body, false)
         .perform()
         .then((record) => new Implementation
-          .EmbeddedDocumentUpdater(model, request.params, association, record)
+          .EmbeddedDocumentUpdater(
+            model,
+            { ...request.params, timezone: timezoneOf(request) },
+            association,
+            record,
+            request.user,
+          )
           .perform())
         .then(() => response.status(204).send())
         .catch(next);
